@@ -1,0 +1,812 @@
+<!DOCTYPE html>
+<html lang="tr" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>TGÜ Niksar MYO — Optik Sınav Okuma ve Değerlendirme Sistemi v2.0 (%100)</title>
+  <link rel="stylesheet" href="css/style.css">
+  <!-- OpenCV.js opsiyonel hızlandırma (çevrimdışı durumda yerel Adaptive CV motoru anında devrede) -->
+  <script async src="https://docs.opencv.org/4.x/opencv.js" onload="window.cvReady = true; if(window.onOpenCvLoaded) window.onOpenCvLoaded();" onerror="window.cvReady = false;"></script>
+</head>
+<body class="locked">
+
+  <!-- GİRİŞ / KAYIT EKRANI -->
+  <div class="auth-screen" id="authScreen">
+    <div class="auth-card">
+      <div class="auth-brand">
+        <div class="brand-logo">🎯</div>
+        <div>
+          <h2>Optik Sınav Okuma Sistemi</h2>
+          <p>Öğretmen girişi</p>
+        </div>
+        <button type="button" class="btn btn-sm btn-ghost" data-lang-toggle data-no-i18n>🌐 English</button>
+      </div>
+
+      <div class="auth-tabs" role="tablist">
+        <button type="button" class="seg-btn active" role="tab" id="tabLogin">Giriş Yap</button>
+        <button type="button" class="seg-btn" role="tab" id="tabRegister">Hesap Oluştur</button>
+      </div>
+
+      <div class="auth-note" id="authOfflineNote" hidden>
+        Sunucu kapalı. Burada açılan hesap ve sınavlar yalnızca bu tarayıcıda saklanır.
+        Ortak kullanım için <b>BASLAT.bat</b> dosyasını çalıştırıp sayfayı yenileyin.
+        <div>Sunucu açılınca bu sayfa kendiliğinden bağlanır.</div>
+      </div>
+
+      <div id="savedLogins" hidden>
+        <h3 id="savedTitle">Bu siz misiniz?</h3>
+        <div id="savedList"></div>
+        <button type="button" class="btn btn-ghost" id="btnOtherAccount">Hayır, başka hesapla gir</button>
+      </div>
+
+      <form id="loginForm" novalidate>
+        <label class="field-label" for="loginId">E-posta veya telefon</label>
+        <input type="text" id="loginId" autocomplete="username" placeholder="ornek@okul.edu.tr ya da 0532 123 45 67">
+        <label class="field-label" for="loginPassword">Şifre</label>
+        <input type="password" id="loginPassword" autocomplete="current-password">
+        <button type="submit" class="btn btn-success">Giriş Yap</button>
+      </form>
+
+      <form id="registerForm" novalidate hidden>
+        <label class="field-label" for="regName">Ad soyad</label>
+        <input type="text" id="regName" autocomplete="name">
+        <p class="auth-hint">E-posta ve telefondan en az birini girin. İkisini de girerseniz ikisiyle de giriş yapabilirsiniz.</p>
+        <label class="field-label" for="regEmail">E-posta</label>
+        <input type="email" id="regEmail" autocomplete="email" placeholder="ornek@okul.edu.tr">
+        <label class="field-label" for="regPhone">Telefon</label>
+        <input type="tel" id="regPhone" autocomplete="tel" placeholder="0532 123 45 67">
+        <label class="field-label" for="regPassword">Şifre</label>
+        <input type="password" id="regPassword" autocomplete="new-password">
+        <ul class="pw-rules" data-for="regPassword">
+          <li data-rule="len">En az 6 karakter</li>
+          <li data-rule="upper">En az 1 büyük harf</li>
+          <li data-rule="punct">En az 1 noktalama işareti (örn: . , ! ?)</li>
+        </ul>
+        <label class="field-label" for="regPassword2">Şifre tekrar</label>
+        <input type="password" id="regPassword2" autocomplete="new-password">
+        <button type="submit" class="btn btn-success">Hesap Oluştur</button>
+      </form>
+
+      <div class="auth-error" id="authError" role="alert" hidden></div>
+    </div>
+  </div>
+
+  <!-- GİRİŞ BİLGİLERİNİ KAYDETME SORUSU -->
+  <div class="modal-backdrop" id="saveLoginModal">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="saveLoginTitle">
+      <h3 id="saveLoginTitle">Giriş bilgileriniz kaydedilsin mi?</h3>
+      <p class="save-login-id" id="saveLoginId" data-no-i18n></p>
+      <p class="auth-hint" id="saveLoginHint"></p>
+      <div class="btn-group">
+        <button type="button" class="btn btn-success" id="btnSaveLogin">Evet, kaydet</button>
+        <button type="button" class="btn btn-ghost" id="btnSkipSave">Hayır</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ÜST ÇUBUK -->
+  <header class="topbar">
+    <div class="brand">
+      <div id="profileCorner"></div>
+      <div class="brand-logo">🎯</div>
+      <div>
+        <h1>Optik Sınav Okuma ve Değerlendirme Sistemi <span style="font-size:12px;background:rgba(74,222,128,.22);border:1px solid rgba(74,222,128,.5);padding:2px 8px;border-radius:99px;margin-left:4px;">v2.0 • %100</span></h1>
+        <p>T.C. Tokat Gaziosmanpaşa Üniversitesi • Niksar MYO • Melike Aplak (254309023)</p>
+      </div>
+    </div>
+    <div class="topbar-right">
+      <span class="pill" id="apiStatusPill"><span class="dot warn" id="apiDot"></span> <span id="apiStatusText">Bağlanıyor...</span></span>
+      <span class="pill ok" id="cvStatusPill">⚡ Görüntü İşleme Hazır</span>
+      <button class="btn btn-sm btn-ghost" style="background:rgba(255,255,255,.14);color:#fff;border-color:rgba(255,255,255,.25);" id="themeToggleBtn" title="Koyu / Açık Tema">🌙 Tema</button>
+      <button type="button" class="btn btn-sm btn-ghost" data-lang-toggle data-no-i18n>🌐 English</button>
+      <div id="authHeaderArea" class="btn-group"></div>
+    </div>
+  </header>
+
+  <!-- Çevrimdışı oturumdayken sunucu açılırsa görünür -->
+  <div class="server-up-bar" id="serverUpBar" hidden>
+    <span>Sunucu açıldı. Şu an yalnızca bu tarayıcıda saklanan ayrı hesaptasınız.</span>
+    <button type="button" class="btn btn-sm" id="btnGoServer">Sunucudaki hesabıma geç</button>
+  </div>
+
+  <!-- ANA SEKMELER -->
+  <nav class="nav-tabs">
+    <button class="nav-btn active" data-tab="scan">📷 Optik Tarama</button>
+    <button class="nav-btn" data-tab="exams">📝 Sınav &amp; Cevap Anahtarı</button>
+    <button class="nav-btn" data-tab="generator">🖨️ Optik Form Üretici</button>
+    <button class="nav-btn" data-tab="bulk">⚡ Toplu Okuma Kuyruğu</button>
+    <button class="nav-btn" data-tab="analytics">📊 Analiz, Rapor &amp; Sistem</button>
+  </nav>
+
+  <main class="main-wrap">
+
+    <!-- SINAV FİLTRESİ: tüm sekmelerdeki sınav listelerine uygulanır -->
+    <div class="card filter-bar" id="filterBar">
+      <div>
+        <label class="field-label" for="filterDept">Bölüm</label>
+        <select id="filterDept"></select>
+      </div>
+      <div>
+        <label class="field-label" for="filterYear">Akademik Yıl</label>
+        <select id="filterYear"></select>
+      </div>
+      <div>
+        <label class="field-label" for="filterTerm">Dönem</label>
+        <select id="filterTerm"></select>
+      </div>
+      <div>
+        <label class="field-label" for="filterClass">Sınıf</label>
+        <select id="filterClass"></select>
+      </div>
+      <div>
+        <label class="field-label" for="filterType">Sınav Türü</label>
+        <select id="filterType"></select>
+      </div>
+      <div>
+        <label class="field-label" for="filterCourse">Ders</label>
+        <select id="filterCourse"></select>
+      </div>
+      <div class="filter-side">
+        <span class="badge badge-blue" id="filterCount"></span>
+        <button class="btn btn-sm btn-ghost" id="btnClearFilters">Filtreyi Temizle</button>
+      </div>
+    </div>
+
+    <!-- ==================== SEKME 1: OPTİK TARAMA (OMR) ==================== -->
+    <section class="tab-panel active" id="tab-scan">
+      <div class="grid-2">
+        <!-- SOL KOLON: Sınav Seçimi + Görüntü Kaynağı -->
+        <div>
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <div class="card-title">1️⃣ Sınav ve Öğrenci Bilgileri</div>
+                <div class="card-sub">Aktif sınavı seçin; okutulan formun sonucu otomatik kaydedilir.</div>
+              </div>
+              <span class="badge badge-blue" id="scanExamMeta">10 Soru • 4Y=1D</span>
+            </div>
+
+            <div class="form-row">
+              <div>
+                <label class="field-label" for="scanExamSelect">Aktif Sınav</label>
+                <select id="scanExamSelect"></select>
+              </div>
+              <div>
+                <label class="field-label" for="scanThresholdRange">Doluluk Eşiği: <b id="thresholdLabel">34%</b></label>
+                <input type="range" id="scanThresholdRange" min="22" max="60" value="34" style="padding:6px 0;">
+              </div>
+            </div>
+
+            <div class="form-row">
+              <div>
+                <label class="field-label" for="scanStudentNo">Öğrenci Okul No</label>
+                <input type="text" id="scanStudentNo" placeholder="Örn: 254309023">
+              </div>
+              <div>
+                <label class="field-label" for="scanStudentName">Öğrenci Ad Soyad</label>
+                <input type="text" id="scanStudentName" placeholder="Örn: Melike Aplak">
+              </div>
+            </div>
+
+            <div style="margin-top:8px;padding:10px 12px;background:var(--surface-2);border:1px solid var(--border);border-radius:9px;font-size:12.5px;" id="scanKeyPreview">
+              Cevap Anahtarı yükleniyor...
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title">2️⃣ Optik Form Görüntüsü Al</div>
+              <div class="seg-tabs">
+                <button class="seg-btn active" data-scan-mode="file">📄 Belge Yükle</button>
+                <button class="seg-btn" data-scan-mode="camera">📷 Canlı Kamera</button>
+              </div>
+            </div>
+
+            <!-- DOSYA MODU -->
+            <div id="scanFileMode">
+              <div class="drop-zone" id="scanDropZone">
+                <div style="font-size:38px;margin-bottom:6px;">📁</div>
+                <div style="font-weight:700;margin-bottom:4px;">Optik form görselini buraya sürükleyin veya tıklayıp seçin</div>
+                <div style="font-size:12px;color:var(--muted);">PNG, JPG, WEBP desteklenir • 4 köşe perspektif düzeltme ve gölge giderme otomatik uygulanır</div>
+                <input type="file" id="scanFileInput" accept="image/*">
+              </div>
+
+              <div class="btn-group" style="margin-top:14px;">
+                <button class="btn btn-success" id="btnScanNow" disabled>🔍 Formu Tara ve Değerlendir</button>
+                <button class="btn btn-ghost" id="btnLoadSampleForm">⭐ Örnek Formu Yükle (TGÜ)</button>
+                <button class="btn btn-purple" id="btnLoadSkewedSim">🧪 Eğik + Gölgeli Test Formu</button>
+              </div>
+            </div>
+
+            <!-- KAMERA MODU -->
+            <div id="scanCameraMode" style="display:none;">
+              <div class="canvas-box" style="min-height:300px;">
+                <video id="cameraVideo" autoplay playsinline muted></video>
+                <div class="camera-guide"></div>
+              </div>
+              <div class="btn-group" style="margin-top:12px;">
+                <button class="btn btn-success" id="btnCaptureCamera" disabled>📸 Kare Yakala ve Oku</button>
+                <button class="btn btn-ghost" id="btnFlipCamera">🔄 Ön/Arka Kamera</button>
+                <button class="btn btn-danger" id="btnStopCamera">⏹ Kamerayı Kapat</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- SAĞ KOLON: 5 Aşamalı Görüntü İşleme + Sonuçlar -->
+        <div>
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <div class="card-title">3️⃣ Görüntü İşleme Adımları ve Baloncuk Analizi</div>
+                <div class="card-sub" id="pipelineMetaText">Her aşamayı incelemek için aşağıdaki adımlara tıklayın.</div>
+              </div>
+              <span class="badge badge-green" id="scanSpeedBadge">Hazır</span>
+            </div>
+
+            <div class="seg-tabs" style="margin-bottom:12px;" id="stageTabs">
+              <button class="seg-btn active" data-stage="result">5. Baloncuk Analizi</button>
+              <button class="seg-btn" data-stage="original">1. Ham &amp; 4 Köşe</button>
+              <button class="seg-btn" data-stage="gray">2. Gri ve Bulanık</button>
+              <button class="seg-btn" data-stage="threshold">3. Uyarlamalı Eşik</button>
+              <button class="seg-btn" data-stage="warped">4. Perspektif Düz</button>
+            </div>
+
+            <div class="canvas-box">
+              <canvas id="scanOutputCanvas"></canvas>
+              <div id="scanEmptyHint" style="color:#94a3b8;text-align:center;padding:30px;">
+                <div style="font-size:40px;margin-bottom:8px;">🔬</div>
+                <div style="font-weight:700;">Tarama Bekleniyor</div>
+                <div style="font-size:12.5px;margin-top:4px;">Hemen denemek için sol taraftan <b>"⭐ Örnek Formu Yükle (TGÜ)"</b> veya <b>"🧪 Eğik + Gölgeli Test Formu"</b> butonuna basın.</div>
+              </div>
+            </div>
+
+            <div class="legend-row">
+              <span class="badge badge-green">■ Yeşil: Doğru İşaret</span>
+              <span class="badge badge-red">■ Kırmızı: Yanlış İşaret</span>
+              <span class="badge badge-amber">■ Turuncu: Doğru Şık</span>
+              <span class="badge badge-purple">■ Mor: Çift İşaretleme (Geçersiz)</span>
+            </div>
+          </div>
+
+          <div class="card" id="scanResultCard" style="display:none;">
+            <div class="card-head">
+              <div class="card-title">📋 Değerlendirme Sonucu</div>
+              <div class="btn-group">
+                <button class="btn btn-sm btn-ghost" id="btnPrintCard">🖨️ Karne Yazdır</button>
+              </div>
+            </div>
+
+            <div class="grid-4" id="scanScoreKpis" style="margin-bottom:14px;"></div>
+
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Soru</th>
+                    <th>Tespit Edilen</th>
+                    <th>Doğru Cevap</th>
+                    <th>Doluluk</th>
+                    <th>Durum</th>
+                  </tr>
+                </thead>
+                <tbody id="scanResultTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== SEKME 2: SINAV & CEVAP ANAHTARI ==================== -->
+    <section class="tab-panel" id="tab-exams">
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="card-title">➕ Yeni Sınav ve Cevap Anahtarı</div>
+              <div class="card-sub">Dersi, dönemi, soru sayısını (5–200) ve cevap anahtarını kendiniz belirleyin.</div>
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div style="grid-column:1 / -1;">
+              <label class="field-label" for="newExamDept">Bölüm</label>
+              <input type="text" id="newExamDept" list="deptList" maxlength="120" autocomplete="off" placeholder="Bölümü yazın veya seçin, örn: Dış Ticaret">
+              <datalist id="deptList"></datalist>
+            </div>
+            <div style="grid-column:span 2;">
+              <label class="field-label" for="newExamCourse">Ders Adı</label>
+              <input type="text" id="newExamCourse" list="courseList" maxlength="150" autocomplete="off" placeholder="Dersin adını yazın, örn: İstatistik">
+              <datalist id="courseList"></datalist>
+            </div>
+            <div>
+              <label class="field-label" for="newExamCourseCode">Ders Kodu (isteğe bağlı)</label>
+              <input type="text" id="newExamCourseCode" maxlength="24" autocomplete="off" placeholder="Örn: IST101">
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div>
+              <label class="field-label" for="newExamYear">Akademik Yıl</label>
+              <select id="newExamYear"></select>
+            </div>
+            <div>
+              <label class="field-label" for="newExamTerm">Dönem</label>
+              <select id="newExamTerm"></select>
+            </div>
+            <div>
+              <label class="field-label" for="newExamClass">Sınıf</label>
+              <select id="newExamClass"></select>
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div>
+              <label class="field-label" for="newExamType">Sınav Türü</label>
+              <select id="newExamType"></select>
+            </div>
+            <div>
+              <label class="field-label" for="newExamName">Sınav Adı (isteğe bağlı)</label>
+              <input type="text" id="newExamName" maxlength="160" placeholder="Boşsa sınav türü yazılır">
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div>
+              <label class="field-label" for="newExamCount">Soru Sayısı (5–200)</label>
+              <input type="number" id="newExamCount" min="5" max="200" step="1" value="20" list="countList">
+              <datalist id="countList">
+                <option value="10"></option><option value="20"></option><option value="25"></option>
+                <option value="40"></option><option value="50"></option><option value="80"></option>
+                <option value="100"></option><option value="120"></option><option value="150"></option>
+                <option value="200"></option>
+              </datalist>
+            </div>
+            <div>
+              <label class="field-label">Kitapçık</label>
+              <select id="newExamBooklet">
+                <option value="A">A Kitapçığı</option>
+                <option value="B">B Kitapçığı</option>
+                <option value="C">C Kitapçığı</option>
+                <option value="D">D Kitapçığı</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label">Yanlış Götürme Kuralı</label>
+              <select id="newExamPenalty">
+                <option value="4" selected>4 Yanlış 1 Doğruyu Götürür</option>
+                <option value="3">3 Yanlış 1 Doğruyu Götürür</option>
+                <option value="0">Yanlış Doğruyu Götürmez</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div>
+              <label class="field-label">Hızlı Yapıştır (Örn: ACBDAECBDA)</label>
+              <input type="text" id="quickPasteKey" placeholder="A-E harflerini yazıp Uygula'ya basın...">
+            </div>
+            <div style="display:flex;align-items:flex-end;gap:8px;">
+              <button class="btn btn-ghost btn-sm" id="btnApplyQuickKey">⚡ Uygula</button>
+              <button class="btn btn-ghost btn-sm" id="btnRandomKey">🎲 Rastgele Doldur</button>
+            </div>
+          </div>
+
+          <div class="key-progress"><b>Cevap Anahtarı</b> <span class="badge badge-gray" id="keyProgress"></span></div>
+          <div class="key-grid" id="examKeyGrid"></div>
+
+          <div class="btn-group" style="margin-top:14px;">
+            <button class="btn btn-success" id="btnSaveExam">💾 Sınavı ve Cevap Anahtarını Kaydet</button>
+          </div>
+        </div>
+
+        <div>
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title">📚 Kayıtlı Sınavlarım</div>
+              <button class="btn btn-sm btn-ghost" id="btnRefreshExams">🔄 Yenile</button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Ders / Sınav</th>
+                    <th>Soru</th>
+                    <th>Kural</th>
+                    <th>Kağıt</th>
+                    <th>Ort.</th>
+                    <th>İşlem</th>
+                  </tr>
+                </thead>
+                <tbody id="examsTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title">🏫 Derslerim</div>
+            </div>
+            <div class="form-row">
+              <div>
+                <label class="field-label">Ders Kodu (isteğe bağlı)</label>
+                <input type="text" id="newCourseCode" placeholder="Örn: BPR208">
+              </div>
+              <div>
+                <label class="field-label">Ders Adı</label>
+                <input type="text" id="newCourseName" placeholder="Örn: Görüntü İşleme">
+              </div>
+              <div>
+                <label class="field-label" for="newCourseDept">Bölüm</label>
+                <input type="text" id="newCourseDept" list="deptList" maxlength="120" autocomplete="off" placeholder="Örn: Dış Ticaret">
+              </div>
+            </div>
+            <button class="btn btn-sm" id="btnAddCourse">➕ Dersi Kaydet</button>
+            <div class="course-list" id="courseListBox"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== SEKME 3: OPTİK FORM ÜRETİCİ ==================== -->
+    <section class="tab-panel" id="tab-generator">
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="card-title">🖨️ Yazdırılabilir Optik Form Üretici</div>
+              <div class="card-sub">4 köşe referans kareli, sistemle %100 uyumlu A4 optik form oluşturun.</div>
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div>
+              <label class="field-label" for="genExamSelect">Hangi sınav için?</label>
+              <select id="genExamSelect"></select>
+            </div>
+            <div>
+              <label class="field-label" for="genInstitution">Kurum Başlığı</label>
+              <input type="text" id="genInstitution" value="TOKAT GAZİOSMANPAŞA ÜNİVERSİTESİ - NİKSAR MYO">
+            </div>
+          </div>
+
+          <label class="field-label" for="genCount">Kaç soruluk? (5–200)</label>
+          <div class="gen-count">
+            <input type="number" id="genCount" min="5" max="200" step="1" value="20">
+            <div class="btn-group" id="genCountQuick">
+              <button type="button" class="btn btn-sm btn-ghost" data-count="10">10</button>
+              <button type="button" class="btn btn-sm btn-ghost" data-count="20">20</button>
+              <button type="button" class="btn btn-sm btn-ghost" data-count="25">25</button>
+              <button type="button" class="btn btn-sm btn-ghost" data-count="40">40</button>
+              <button type="button" class="btn btn-sm btn-ghost" data-count="50">50</button>
+              <button type="button" class="btn btn-sm btn-ghost" data-count="100">100</button>
+              <button type="button" class="btn btn-sm btn-ghost" data-count="200">200</button>
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div>
+              <label class="field-label" for="genOptions">Şık Sayısı</label>
+              <select id="genOptions">
+                <option value="5">5 şık (A, B, C, D, E)</option>
+                <option value="4">4 şık (A, B, C, D)</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label" for="genBooklet">Kitapçık</label>
+              <select id="genBooklet"><option>A</option><option>B</option><option>C</option><option>D</option></select>
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div>
+              <label class="field-label" for="genCourse">Formda Yazacak Ders</label>
+              <input type="text" id="genCourse" maxlength="60" placeholder="Örn: İstatistik">
+            </div>
+            <div>
+              <label class="field-label" for="genExamName">Formda Yazacak Sınav</label>
+              <input type="text" id="genExamName" maxlength="60" placeholder="Örn: Final Sınavı">
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div>
+              <label class="field-label" for="genStudentName">Öğrenci Adı (isteğe bağlı)</label>
+              <input type="text" id="genStudentName" placeholder="Boş bırakılırsa elle doldurulur">
+            </div>
+            <div>
+              <label class="field-label" for="genStudentNo">Okul No (isteğe bağlı)</label>
+              <input type="text" id="genStudentNo" placeholder="Örn: 254309023">
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div>
+              <label class="field-label" for="genMode">Form Türü</label>
+              <select id="genMode">
+                <option value="blank">Boş form (öğrenciye dağıtmak için)</option>
+                <option value="filled_clean">Deneme: rastgele işaretlenmiş, düz</option>
+                <option value="filled_skewed">Deneme: rastgele işaretlenmiş, eğik ve gölgeli</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="gen-summary" id="genSummary" role="status"></div>
+
+          <div class="btn-group" style="margin-top:12px;">
+            <button class="btn" id="btnRenderForm">🎨 Formu Oluştur</button>
+            <button class="btn btn-success" id="btnDownloadFormPng">⬇️ PNG İndir</button>
+            <button class="btn btn-ghost" id="btnPrintForm">🖨️ Yazdır / PDF</button>
+            <button class="btn btn-purple" id="btnSendFormToScanner">🚀 Bu Formu Okutarak Dene</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">👁️ Optik Form Önizleme</div>
+            <span class="badge badge-blue" id="genPreviewMeta">760 × 960 px</span>
+          </div>
+          <div class="canvas-box">
+            <canvas id="formPreviewCanvas"></canvas>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== SEKME 4: ASENKRON TOPLU OKUMA KUYRUĞU ==================== -->
+    <section class="tab-panel" id="tab-bulk">
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="card-title">⚡ Toplu Optik Okuma Kuyruğu</div>
+              <div class="card-sub">Onlarca / yüzlerce optik formu tek seferde arka planda okuyun.</div>
+            </div>
+            <span class="badge badge-purple">Canlı Takip</span>
+          </div>
+
+          <div class="form-row">
+            <div>
+              <label class="field-label">Hedef Sınav</label>
+              <select id="bulkExamSelect"></select>
+            </div>
+            <div>
+              <label class="field-label">Toplu Simülasyon Kağıt Sayısı</label>
+              <select id="bulkSimCount">
+                <option value="15">15 Öğrenci (Hızlı Demo)</option>
+                <option value="40" selected>40 Öğrenci (1 Sınıf)</option>
+                <option value="100">100 Öğrenci (Bölüm Sınavı)</option>
+                <option value="200">200 Öğrenci (Ortak Sınav Stres Testi)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="drop-zone" id="bulkDropZone" style="margin-bottom:14px;">
+            <div style="font-size:32px;margin-bottom:4px;">📚</div>
+            <div style="font-weight:700;">Birden fazla optik form görselini aynı anda seçin veya sürükleyin</div>
+            <div style="font-size:12px;color:var(--muted);">Görseller tarayıcınızda okunur, sonuçlar tek seferde kaydedilir</div>
+            <input type="file" id="bulkFileInput" accept="image/*" multiple>
+          </div>
+
+          <div class="btn-group">
+            <button class="btn btn-purple" id="btnRunBulkSim">🚀 Toplu Sınıf Taraması Başlat (Kuyruk Testi)</button>
+            <button class="btn btn-success" id="btnProcessBulkFiles" disabled>📤 Seçilen Görselleri Kuyruğa Gönder (<span id="bulkFileCount">0</span>)</button>
+          </div>
+
+          <div id="bulkProgressBox" style="display:none;margin-top:18px;padding:14px;background:var(--surface-2);border:1px solid var(--border);border-radius:10px;">
+            <div style="display:flex;justify-content:space-between;font-weight:700;font-size:13px;margin-bottom:8px;">
+              <span id="bulkJobTitle">İş başlatılıyor...</span>
+              <span id="bulkJobPct">0%</span>
+            </div>
+            <div class="progress-track">
+              <div class="progress-fill" id="bulkProgressFill" style="width:0%"></div>
+            </div>
+            <div style="font-size:12px;color:var(--muted);margin-top:8px;" id="bulkJobMeta"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">📋 Toplu Okuma Sonuçları</div>
+            <button class="btn btn-sm btn-ghost" id="btnRefreshJobs">🔄 Yenile</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Okul No</th>
+                  <th>Ad Soyad</th>
+                  <th>D / Y / B</th>
+                  <th>Net</th>
+                  <th>Puan</th>
+                  <th>Durum</th>
+                </tr>
+              </thead>
+              <tbody id="bulkResultsBody">
+                <tr><td colspan="6" style="text-align:center;color:var(--muted);">Henüz toplu kuyruk çalıştırılmadı.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== SEKME 5: ANALİZ, MADDE ANALİZİ & SİSTEM SAĞLIĞI ==================== -->
+    <section class="tab-panel" id="tab-analytics">
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <div class="card-title">📊 Sınav İstatistikleri ve Soru Bazlı Madde Analizi</div>
+            <div class="card-sub">Sınıf başarısı, puan dağılımı ve Excel/CSV dışa aktarım.</div>
+          </div>
+          <div class="btn-group">
+            <select id="analyticsExamSelect" style="width:auto;min-width:260px;"></select>
+            <button class="btn btn-sm btn-ghost" id="btnRefreshAnalytics">🔄 Güncelle</button>
+            <button class="btn btn-sm btn-success" id="btnExportCsv">📥 Excel / CSV İndir</button>
+          </div>
+        </div>
+
+        <div class="grid-4" id="analyticsKpis" style="margin-bottom:18px;"></div>
+
+        <div class="grid-2">
+          <div>
+            <h4 style="margin-bottom:10px;font-size:14px;">📈 Puan Dağılımı Histogramı</h4>
+            <div id="histogramContainer"></div>
+
+            <h4 style="margin:18px 0 10px;font-size:14px;">🏆 Öğrenci Sınav Sonuç Listesi</h4>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Okul No</th>
+                    <th>Ad Soyad</th>
+                    <th>D/Y/B/Ç</th>
+                    <th>Net</th>
+                    <th>Puan</th>
+                    <th>Kaynak</th>
+                  </tr>
+                </thead>
+                <tbody id="examResultsTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div>
+            <h4 style="margin-bottom:10px;font-size:14px;">🧪 Soru Bazlı Madde Analizi (Zorluk İndeksi)</h4>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Soru</th>
+                    <th>Doğru Şık</th>
+                    <th>Doğru</th>
+                    <th>Yanlış</th>
+                    <th>Boş/Çift</th>
+                    <th>Başarı %</th>
+                  </tr>
+                </thead>
+                <tbody id="itemAnalysisBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- SİSTEM SAĞLIĞI VE STRUCTURED LOGLAR (yalnızca yönetici) -->
+      <div class="grid-2" id="systemPanel" hidden>
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">🛡️ Sunucu Sağlığı, Güvenlik &amp; Veritabanı</div>
+            <button class="btn btn-sm btn-ghost" id="btnTestTimeout">⏱️ Zaman Aşımı Testi</button>
+          </div>
+          <div id="healthPanelBody" style="font-size:13px;">Yükleniyor...</div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">📜 Canlı Sunucu Kayıtları</div>
+            <button class="btn btn-sm btn-ghost" id="btnRefreshLogs">🔄 Yenile</button>
+          </div>
+          <div class="log-box" id="liveLogsBox">Loglar yükleniyor...</div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- HESABIM -->
+  <div class="modal-backdrop profile-drawer" id="accountModal">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="profileTitle">
+      <div class="card-head">
+        <div class="card-title" id="profileTitle">👤 Profilim</div>
+        <button class="btn btn-sm btn-ghost" id="closeAccountBtn" aria-label="Kapat">✕</button>
+      </div>
+      <div id="accountInfo" class="account-info"></div>
+
+      <div class="profile-section-head">
+        <h3 class="profile-heading">👥 Öğrencilerim <span class="badge badge-gray" id="studentCount">0</span></h3>
+        <button type="button" class="btn btn-sm" id="btnShowStudentForm" aria-expanded="false" aria-controls="studentForm">➕ Öğrenci Ekle</button>
+      </div>
+      <form id="studentForm" class="student-form" novalidate hidden>
+        <div class="form-row">
+          <div>
+            <label class="field-label" for="studentName">Ad Soyad</label>
+            <input type="text" id="studentName" maxlength="120" placeholder="Örn: Ayşe Yılmaz" autocomplete="off">
+          </div>
+          <div>
+            <label class="field-label" for="studentNo">Okul No</label>
+            <input type="text" id="studentNo" maxlength="20" placeholder="Örn: 254309023" autocomplete="off">
+          </div>
+        </div>
+        <div class="form-row">
+          <div>
+            <label class="field-label" for="studentDept">Bölüm</label>
+            <input type="text" id="studentDept" list="deptList" maxlength="120" placeholder="Bölümü yazın veya seçin, örn: Dış Ticaret" autocomplete="off">
+          </div>
+          <div>
+            <label class="field-label" for="studentClass">Sınıf</label>
+            <select id="studentClass">
+              <option value="1">1. Sınıf</option><option value="2">2. Sınıf</option><option value="3">3. Sınıf</option><option value="4">4. Sınıf</option>
+            </select>
+          </div>
+        </div>
+        <button type="submit" class="btn">💾 Öğrenciyi Kaydet</button>
+      </form>
+      <details class="student-list" id="studentList">
+        <summary>Öğrenci listesini göster</summary>
+        <div class="table-wrap">
+          <table class="reading-table">
+            <thead><tr><th>Öğrenci</th><th>Sınıf</th><th>Okutulan Sınav</th><th></th></tr></thead>
+            <tbody id="studentBody"></tbody>
+          </table>
+        </div>
+      </details>
+
+      <h3 class="profile-heading">📋 Okuttuğum Optikler</h3>
+      <div class="profile-kpis" id="profileKpis"></div>
+      <div class="profile-tools">
+        <input type="text" id="readingSearch" placeholder="Öğrenci adı veya okul no ara" aria-label="Öğrenci adı veya okul no ara">
+        <select id="readingDept" aria-label="Bölüm"></select>
+        <select id="readingExam" aria-label="Sınav"></select>
+        <select id="readingSort" aria-label="Sıralama">
+          <option value="derece">Bölüm ve sınava göre, derece sırasıyla</option>
+          <option value="tarih">Tarihe göre, en yeni üstte</option>
+          <option value="ad">Öğrenci adına göre (A-Z)</option>
+        </select>
+      </div>
+      <div class="table-wrap">
+        <table class="reading-table">
+          <thead><tr><th>Derece</th><th>Öğrenci</th><th>D / Y / B</th><th>Puan</th><th>Okuma Tarihi</th></tr></thead>
+          <tbody id="readingBody"></tbody>
+        </table>
+      </div>
+
+      <details class="profile-password">
+      <summary>🔒 Şifremi Değiştir</summary>
+      <form id="passwordForm" class="stack-form" novalidate>
+        <label class="field-label" for="oldPassword">Mevcut şifre</label>
+        <input type="password" id="oldPassword" autocomplete="current-password">
+        <label class="field-label" for="newPassword">Yeni şifre</label>
+        <input type="password" id="newPassword" autocomplete="new-password">
+        <ul class="pw-rules" data-for="newPassword">
+          <li data-rule="len">En az 6 karakter</li>
+          <li data-rule="upper">En az 1 büyük harf</li>
+          <li data-rule="punct">En az 1 noktalama işareti (örn: . , ! ?)</li>
+        </ul>
+        <button type="submit" class="btn">Şifreyi Değiştir</button>
+      </form>
+      </details>
+    </div>
+  </div>
+
+  <!-- BİLDİRİM TOAST ALANI -->
+  <div class="toast-container" id="toastContainer"></div>
+
+  <script src="js/i18n.js"></script>
+  <script src="js/omr-engine.js"></script>
+  <script src="js/form-generator.js"></script>
+  <script src="js/api-client.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
