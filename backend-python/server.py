@@ -47,6 +47,8 @@ DATA_DIR = Path(os.environ.get("OPTIK_DATA_DIR") or Path(__file__).resolve().par
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 DB_PATH = DATA_DIR / "optik_okuma.db"
 LOG_PATH = DATA_DIR / "api_logs.jsonl"
+PAPER_DIR = DATA_DIR / "kagitlar"  # Okutulan optik kağıtların düzeltilmiş görüntüleri
+PAPER_DIR.mkdir(exist_ok=True)
 SAMPLE_FORM_SRC = BASE_DIR.parent / "Sergi_Paketi" / "assets" / "ornek_optik_form.png"
 
 HOST = os.environ.get("HOST", "0.0.0.0")
@@ -422,6 +424,7 @@ def init_db():
                     puan TEXT NOT NULL DEFAULT '0.00',
                     islem_suresi_ms INTEGER NOT NULL DEFAULT 0,
                     okuma_kaynagi TEXT NOT NULL DEFAULT 'dosya',
+                    goruntu_id TEXT NULL,
                     okunma_tarihi TEXT NOT NULL DEFAULT (datetime('now')),
                     UNIQUE(sinav_id, ogrenci_id)
                 );
@@ -460,6 +463,8 @@ def init_db():
                 CREATE INDEX IF NOT EXISTS idx_sinav_sahip ON sinavlar(olusturan_id, akademik_yil, donem, sinif);
                 """
             )
+            if "goruntu_id" not in [c["name"] for c in conn.execute("PRAGMA table_info(sinav_sonuclari)")]:
+                conn.execute("ALTER TABLE sinav_sonuclari ADD COLUMN goruntu_id TEXT NULL")
             conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             conn.commit()
             seed_demo_data(conn)
@@ -633,6 +638,24 @@ def calculate_exact_score(answer_key: list[str], student_answers: list[str], pen
     }
 
 
+def paper_path(paper_id) -> Path | None:
+    """Saklanan kağıt görüntüsünün yolu; kimlik biçimi bozuksa ya da dosya yoksa None."""
+    if not isinstance(paper_id, str) or not re.fullmatch(r"[0-9a-f]{32}", paper_id):
+        return None
+    path = PAPER_DIR / f"{paper_id}.jpg"
+    return path if path.is_file() else None
+
+
+def remove_papers(paper_ids):
+    for paper_id in paper_ids:
+        path = paper_path(paper_id)
+        if path:
+            try:
+                path.unlink()
+            except OSError as exc:
+                write_log("WARN", "paper_delete_failed", error=str(exc))
+
+
 def evaluate_and_save_conn(
     conn: sqlite3.Connection,
     exam_id: int,
@@ -642,6 +665,7 @@ def evaluate_and_save_conn(
     fill_ratios: list[float] | None,
     duration_ms: int,
     source: str,
+    paper_id: str | None = None,
 ):
     exam = conn.execute(
         "SELECT id, sinav_adi, soru_sayisi, yanlis_goturme_orani, olusturan_id FROM sinavlar WHERE id = ?",
@@ -672,6 +696,9 @@ def evaluate_and_save_conn(
         )
 
     score = calculate_exact_score(answer_key, answers, int(exam["yanlis_goturme_orani"]))
+
+    paper_id = paper_id if paper_path(paper_id) else None
+    old_papers = []
 
     # ACID Transaction + Bulk Insert
     conn.execute("BEGIN IMMEDIATE")
@@ -716,12 +743,20 @@ def evaluate_and_save_conn(
             bulk_rows,
         )
 
+        old_papers = [
+            row["goruntu_id"]
+            for row in conn.execute(
+                "SELECT goruntu_id FROM sinav_sonuclari WHERE sinav_id = ? AND ogrenci_id = ?", (exam_id, ogrenci_id)
+            )
+            if row["goruntu_id"] != paper_id
+        ]
+
         # Sınav sonucunu upsert et
         conn.execute(
             """INSERT INTO sinav_sonuclari
                (sinav_id, ogrenci_id, dogru_sayisi, yanlis_sayisi, bos_sayisi,
-                cift_isaret_sayisi, net_sayisi, puan, islem_suresi_ms, okuma_kaynagi, okunma_tarihi)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+                cift_isaret_sayisi, net_sayisi, puan, islem_suresi_ms, okuma_kaynagi, goruntu_id, okunma_tarihi)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
                ON CONFLICT(sinav_id, ogrenci_id) DO UPDATE SET
                  dogru_sayisi = excluded.dogru_sayisi,
                  yanlis_sayisi = excluded.yanlis_sayisi,
@@ -731,6 +766,7 @@ def evaluate_and_save_conn(
                  puan = excluded.puan,
                  islem_suresi_ms = excluded.islem_suresi_ms,
                  okuma_kaynagi = excluded.okuma_kaynagi,
+                 goruntu_id = excluded.goruntu_id,
                  okunma_tarihi = datetime('now')""",
             (
                 exam_id,
@@ -743,12 +779,14 @@ def evaluate_and_save_conn(
                 score["puan"],
                 int(duration_ms),
                 source,
+                paper_id,
             ),
         )
         conn.commit()
     except Exception:
         conn.rollback()
         raise
+    remove_papers(old_papers)  # Yeniden okutulan öğrencinin eski kağıdı
 
     return {
         "sinav_id": exam_id,
@@ -807,7 +845,8 @@ def bulk_worker_loop():
                         conn = get_conn()
                         try:
                             res = evaluate_and_save_conn(
-                                conn, exam_id, okul_no, ad_soyad, answers, None, elapsed_ms, "toplu_kuyruk"
+                                conn, exam_id, okul_no, ad_soyad, answers, None, elapsed_ms, "toplu_kuyruk",
+                                form.get("goruntu_id"),
                             )
                         finally:
                             conn.close()
@@ -1527,11 +1566,37 @@ class OptikAPIHandler(BaseHTTPRequestHandler):
                         if not find_exam(conn, user, exam_id):
                             status_logged = 404
                             return self._send_json(404, {"success": False, "error": "Sınav bulunamadı."})
+                        papers = [r[0] for r in conn.execute("SELECT goruntu_id FROM sinav_sonuclari WHERE sinav_id = ?", (exam_id,))]
                         conn.execute("DELETE FROM sinavlar WHERE id = ?", (exam_id,))
                         conn.commit()
+                        remove_papers(papers)
                     finally:
                         conn.close()
                 return self._send_json(200, {"success": True, "deleted_id": exam_id})
+
+            # POST /api/v1/papers (okutulan kağıdın görüntüsü; dönen kimlik değerlendirme isteğine eklenir)
+            if method == "POST" and path == "/api/v1/papers":
+                user = self._require_auth()
+                if not user:
+                    status_logged = 401
+                    return
+                body, err = self._read_json_body()
+                if err:
+                    status_logged = err[0]
+                    return self._send_json(err[0], {"success": False, "error": err[1]})
+                prefix = "data:image/jpeg;base64,"
+                data = str(body.get("goruntu", ""))
+                try:
+                    raw = base64.b64decode(data[len(prefix):], validate=True) if data.startswith(prefix) else b""
+                except ValueError:
+                    raw = b""
+                if not raw.startswith(b"\xff\xd8\xff") or len(raw) > 4 * 1024 * 1024:
+                    status_logged = 400
+                    return self._send_json(400, {"success": False, "error": "Kağıt görüntüsü geçersiz."})
+                paper_id = uuid.uuid4().hex
+                (PAPER_DIR / f"{paper_id}.jpg").write_bytes(raw)
+                status_logged = 201
+                return self._send_json(201, {"success": True, "goruntu_id": paper_id})
 
             # --- 5. OPTİK DEĞERLENDİRME ENDPOINT (POST /api/v1/exams/evaluate) ---
             if method == "POST" and path == "/api/v1/exams/evaluate":
@@ -1607,7 +1672,8 @@ class OptikAPIHandler(BaseHTTPRequestHandler):
                             status_logged = 404
                             return self._send_json(404, {"success": False, "error": "Sınav bulunamadı."}, rl_headers)
                         res = evaluate_and_save_conn(
-                            conn, exam_id, okul_no, ad_soyad, answers, fill_ratios, client_proc_ms, source
+                            conn, exam_id, okul_no, ad_soyad, answers, fill_ratios, client_proc_ms, source,
+                            body.get("goruntu_id"),
                         )
                     except ValueError as ve:
                         status_logged = 400
@@ -1766,7 +1832,7 @@ class OptikAPIHandler(BaseHTTPRequestHandler):
                 conn = get_conn()
                 try:
                     rows = conn.execute(
-                        """SELECT r.sinav_id, r.okunma_tarihi, r.dogru_sayisi, r.yanlis_sayisi, r.bos_sayisi,
+                        """SELECT r.id, r.sinav_id, r.okunma_tarihi, r.dogru_sayisi, r.yanlis_sayisi, r.bos_sayisi,
                                   r.net_sayisi, r.puan, o.okul_no, COALESCE(l.ad_soyad, o.ad_soyad) AS ad_soyad,
                                   s.sinav_adi, s.donem, s.sinif, s.akademik_yil, d.ders_kodu, d.ders_adi, d.bolum,
                                   RANK() OVER (PARTITION BY r.sinav_id ORDER BY CAST(r.puan AS REAL) DESC) AS derece,
@@ -1783,6 +1849,51 @@ class OptikAPIHandler(BaseHTTPRequestHandler):
                 finally:
                     conn.close()
                 return self._send_json(200, {"success": True, "data": [dict(r) for r in rows]})
+
+            # GET /api/v1/results/:id (bir öğrencinin kağıdı ve soru soru değerlendirmesi)
+            m_one = re.fullmatch(r"/api/v1/results/(\d+)", path)
+            if m_one and method == "GET":
+                user = self._require_auth()
+                if not user:
+                    status_logged = 401
+                    return
+                conn = get_conn()
+                try:
+                    row = conn.execute(
+                        """SELECT r.*, o.okul_no, COALESCE(l.ad_soyad, o.ad_soyad) AS ad_soyad,
+                                  s.sinav_adi, s.kitapcik, s.yanlis_goturme_orani, d.ders_kodu, d.ders_adi, d.bolum
+                           FROM sinav_sonuclari r
+                           JOIN sinavlar s ON s.id = r.sinav_id
+                           JOIN dersler d ON d.id = s.ders_id
+                           JOIN ogrenciler o ON o.id = r.ogrenci_id
+                           LEFT JOIN ogretmen_ogrencileri l ON l.egitmen_id = s.olusturan_id AND l.okul_no = o.okul_no
+                           WHERE r.id = ?""",
+                        (int(m_one.group(1)),),
+                    ).fetchone()
+                    if not row or not find_exam(conn, user, row["sinav_id"]):
+                        status_logged = 404
+                        return self._send_json(404, {"success": False, "error": "Sonuç bulunamadı."})
+                    answers = conn.execute(
+                        """SELECT c.soru_no, c.isaretlenen_sik AS isaretlenen, c.dogru_mu, k.dogru_sik AS dogru_cevap
+                           FROM ogrenci_cevaplari c
+                           LEFT JOIN cevap_anahtari k ON k.sinav_id = c.sinav_id AND k.soru_no = c.soru_no
+                           WHERE c.sinav_id = ? AND c.ogrenci_id = ? ORDER BY c.soru_no""",
+                        (row["sinav_id"], row["ogrenci_id"]),
+                    ).fetchall()
+                finally:
+                    conn.close()
+                res = dict(row)
+                res["detaylar"] = [
+                    {
+                        **dict(a),
+                        "durum": {"-": "BOS", "CIFT": "CIFT"}.get(a["isaretlenen"], "DOGRU" if a["dogru_mu"] else "YANLIS"),
+                    }
+                    for a in answers
+                ]
+                res["soru_sayisi"] = len(answers)
+                paper = paper_path(res.pop("goruntu_id"))
+                res["goruntu"] = "data:image/jpeg;base64," + base64.b64encode(paper.read_bytes()).decode() if paper else None
+                return self._send_json(200, {"success": True, "data": res})
 
             m_res = re.fullmatch(r"/api/v1/exams/(\d+)/results", path)
             if m_res and method == "GET":
