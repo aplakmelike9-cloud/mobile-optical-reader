@@ -397,6 +397,24 @@ body:not(.locked) .auth-screen { display: none; }
   display: flex; align-items: center; justify-content: center; gap: 12px; flex-wrap: wrap;
   padding: 10px 16px; background: var(--warning-soft); font-size: 13px; font-weight: 600;
 }
+.reading-row { cursor: pointer; }
+.reading-row:hover td { background: var(--primary-soft); }
+.reading-open { border: none; background: none; padding: 0; font: inherit; font-weight: 700; color: inherit; text-align: left; cursor: pointer; }
+.reading-row:hover .reading-open, .reading-open:focus-visible { color: var(--primary); text-decoration: underline; }
+
+/* Öğrencinin optik kağıdı */
+.paper-card { max-width: 1060px; max-height: calc(100vh - 32px); overflow-y: auto; }
+.paper-exam { margin: 4px 0 0; color: var(--muted); }
+.paper-actions { display: flex; gap: 8px; flex: none; }
+.paper-grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.paper-grid .table-wrap { max-height: 720px; overflow-y: auto; }
+.paper-grid > *, .paper-canvas { min-width: 0; }
+.paper-canvas { display: block; width: 100%; height: auto; margin-top: 10px; border: 1px solid var(--border); border-radius: 8px; background: #fff; }
+.paper-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 8px; font-size: 12.5px; }
+.paper-legend span::before { content: ''; display: inline-block; width: 11px; height: 11px; margin-right: 5px; border: 2.5px solid var(--c); vertical-align: -1px; }
+#paperNote { margin: 10px 0 0; }
+@media (max-width: 760px) { .paper-grid { grid-template-columns: 1fr; } .paper-card { padding: 16px; } }
+
 .rank { display: inline-block; min-width: 34px; padding: 3px 8px; border-radius: 99px; text-align: center; font-weight: 800; background: var(--surface-2); border: 1px solid var(--border); }
 .rank-1 { background: #f6d365; border-color: #e0b93f; color: #4a3500; }
 .rank-2 { background: #dfe3e8; border-color: #c2c8cf; color: #2f3640; }
