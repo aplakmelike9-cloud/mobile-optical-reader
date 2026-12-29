@@ -764,6 +764,7 @@
       </details>
 
       <h3 class="profile-heading">📋 Okuttuğum Optikler</h3>
+      <p class="auth-hint">Optik kâğıdını ve değerlendirmesini görmek için öğrenciye tıklayın.</p>
       <div class="profile-kpis" id="profileKpis"></div>
       <div class="profile-tools">
         <input type="text" id="readingSearch" placeholder="Öğrenci adı veya okul no ara" aria-label="Öğrenci adı veya okul no ara">
@@ -797,6 +798,42 @@
         <button type="submit" class="btn">Şifreyi Değiştir</button>
       </form>
       </details>
+    </div>
+  </div>
+
+  <!-- ÖĞRENCİNİN OPTİK KAĞIDI -->
+  <div class="modal-backdrop" id="paperModal">
+    <div class="modal-card paper-card" role="dialog" aria-modal="true" aria-labelledby="paperTitle">
+      <div class="card-head">
+        <div>
+          <div class="card-title" id="paperTitle" data-no-i18n></div>
+          <div class="account-info paper-exam" id="paperExam" data-no-i18n></div>
+        </div>
+        <div class="paper-actions">
+          <button type="button" class="btn btn-sm btn-ghost" id="btnPrintPaper">🖨️ Karne Yazdır</button>
+          <button type="button" class="btn btn-sm btn-ghost" id="closePaperBtn" aria-label="Kapat">✕</button>
+        </div>
+      </div>
+      <div class="profile-kpis" id="paperKpis"></div>
+      <div class="paper-grid">
+        <div>
+          <div class="seg-tabs" id="paperView">
+            <button type="button" class="seg-btn active" data-view="marked">Değerlendirilmiş kâğıt</button>
+            <button type="button" class="seg-btn" data-view="plain">İşaretsiz kâğıt</button>
+          </div>
+          <p class="auth-note" id="paperNote" hidden>Bu okumanın kâğıt görüntüsü saklanmamış. Form, kayıtlı cevaplardan yeniden çizildi.</p>
+          <canvas id="paperCanvas" class="paper-canvas" role="img" aria-label="Öğrencinin optik kâğıdı"></canvas>
+          <div class="paper-legend" id="paperLegend">
+            <span style="--c:#16a34a">Doğru</span><span style="--c:#dc2626">Yanlış</span><span style="--c:#9333ea">Çift İşaret</span><span style="--c:#f59e0b">Doğru cevap</span>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Soru</th><th>İşaretlenen</th><th>Doğru Cevap</th><th>Durum</th></tr></thead>
+            <tbody id="paperBody"></tbody>
+          </table>
+        </div>
+      </div>
     </div>
   </div>
 
