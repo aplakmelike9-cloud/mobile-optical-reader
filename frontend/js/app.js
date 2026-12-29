@@ -502,9 +502,9 @@
       }
       const [gun, saat] = readingDate(r.okunma_tarihi);
       return `${head}
-        <tr>
+        <tr class="reading-row" data-sinav="${r.sinav_id}" data-no="${esc(r.okul_no)}">
           <td><span class="rank rank-${r.derece}">${r.derece}.</span> <span class="badge badge-gray">/ ${r.katilan}</span></td>
-          <td class="who" data-no-i18n><b>${esc(r.ad_soyad)}</b><small>${esc(r.okul_no)}</small>${sort === 'derece' ? '' : `<small>${esc(deptOf(r))} • ${exam}</small>`}</td>
+          <td class="who" data-no-i18n><button type="button" class="reading-open" aria-haspopup="dialog">${esc(r.ad_soyad)}</button><small>${esc(r.okul_no)}</small>${sort === 'derece' ? '' : `<small>${esc(deptOf(r))} • ${exam}</small>`}</td>
           <td>${r.dogru_sayisi} / ${r.yanlis_sayisi} / ${r.bos_sayisi}</td>
           <td><b>${esc(r.puan)}</b></td>
           <td>${gun}<small>${saat}</small></td>
@@ -519,8 +519,97 @@
   });
   $('readingSort').addEventListener('change', renderReadings);
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') $('accountModal').classList.remove('open');
+    if (e.key !== 'Escape') return;
+    if ($('paperModal').classList.contains('open')) closePaper();
+    else $('accountModal').classList.remove('open');
   });
+
+  // ==================== ÖĞRENCİNİN OPTİK KAĞIDI VE DEĞERLENDİRMESİ ====================
+  let paper = null; // açık olan sonuç: { res, image, marked, opener }
+
+  $('readingBody').addEventListener('click', async (e) => {
+    const row = e.target.closest('.reading-row');
+    if (!row) return;
+    const r = readings.find((x) => String(x.sinav_id) === row.dataset.sinav && x.okul_no === row.dataset.no);
+    try {
+      const res = await ApiClient.getResult(r);
+      let image = null;
+      if (res.goruntu) {
+        image = new Image();
+        image.src = res.goruntu;
+        await image.decode();
+      }
+      paper = { res, image, marked: true, opener: row.querySelector('.reading-open') };
+    } catch (err) {
+      return toast(err.message, 'err');
+    }
+    const { res, image } = paper;
+    $('paperTitle').textContent = `${res.ad_soyad} (${res.okul_no})`;
+    $('paperExam').textContent = [res.bolum, courseLabel(res), res.sinav_adi, readingDate(res.okunma_tarihi).join(' ')].filter(Boolean).join(' • ');
+    $('paperKpis').innerHTML = scoreKpis(res);
+    $('paperNote').hidden = !!image;
+    $('paperBody').innerHTML = res.detaylar.map((d) => `
+      <tr><td><b>${d.soru_no}</b></td><td><b>${d.isaretlenen === 'CIFT' ? 'Çift' : esc(d.isaretlenen)}</b></td><td>${esc(d.dogru_cevap)}</td><td>${DURUM_ROZETI[d.durum]}</td></tr>`).join('');
+    drawPaper();
+    $('paperModal').classList.add('open');
+    $('paperModal').querySelector('.modal-card').scrollTop = 0;
+    $('closePaperBtn').focus();
+  });
+
+  function drawPaper() {
+    const { res, image, marked } = paper;
+    const source = image || FormGenerator.renderOpticalForm({
+      numQuestions: res.soru_sayisi,
+      courseCode: `${res.ders_kodu || ''} ${res.ders_adi}`.trim(),
+      examName: res.sinav_adi,
+      booklet: res.kitapcik,
+      studentName: res.ad_soyad,
+      studentNo: res.okul_no,
+      filledAnswers: res.detaylar.map((d) => (d.isaretlenen === 'CIFT' ? '-' : d.isaretlenen)),
+      pixelScale: 2,
+    });
+    const canvas = $('paperCanvas');
+    canvas.width = source.width;
+    canvas.height = source.height;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(source, 0, 0);
+    document.querySelectorAll('#paperView .seg-btn').forEach((b) => b.classList.toggle('active', (b.dataset.view === 'marked') === marked));
+    $('paperLegend').hidden = !marked;
+    if (!marked) return;
+
+    ctx.scale(canvas.width / OMREngine.CANON_W, canvas.height / OMREngine.CANON_H);
+    ctx.lineWidth = 2.6;
+    OMREngine.getLayoutGeometry(res.soru_sayisi).bubbles.forEach(({ options }, i) => {
+      const d = res.detaylar[i];
+      const pad = options[0].r + 2.5;
+      const box = (o, color) => {
+        ctx.strokeStyle = color;
+        ctx.strokeRect(o.cx - pad, o.cy - pad, pad * 2, pad * 2);
+      };
+      const find = (opt) => options.find((o) => o.opt === opt);
+      if (d.durum === 'DOGRU') return box(find(d.isaretlenen), '#16a34a');
+      if (d.durum === 'YANLIS') box(find(d.isaretlenen), '#dc2626');
+      if (d.durum === 'CIFT') {
+        const [first, last] = [options[0], options[options.length - 1]];
+        ctx.strokeStyle = '#9333ea';
+        ctx.strokeRect(first.cx - pad - 2, first.cy - pad, last.cx - first.cx + pad * 2 + 4, pad * 2);
+      }
+      if (find(d.dogru_cevap)) box(find(d.dogru_cevap), '#f59e0b');
+    });
+  }
+
+  function closePaper() {
+    $('paperModal').classList.remove('open');
+    paper?.opener.focus();
+    paper = null;
+  }
+  $('closePaperBtn').addEventListener('click', closePaper);
+  $('paperModal').addEventListener('click', (e) => { if (e.target === $('paperModal')) closePaper(); });
+  $('btnPrintPaper').addEventListener('click', () => printCard(paper.res));
+  document.querySelectorAll('#paperView .seg-btn').forEach((b) => b.addEventListener('click', () => {
+    paper.marked = b.dataset.view === 'marked';
+    drawPaper();
+  }));
 
   $('closeAccountBtn').addEventListener('click', () => $('accountModal').classList.remove('open'));
   $('accountModal').addEventListener('click', (e) => {
@@ -904,6 +993,7 @@
         doluluk_oranlari: scan.fillRatios,
         islem_suresi_ms: scan.durationMs,
         okuma_kaynagi: okumaKaynagi,
+        goruntu_id: await ApiClient.savePaper(scan.stages.warped),
       });
       state.lastEvalResult = evalRes;
       renderScanResults(evalRes, scan);
@@ -928,38 +1018,42 @@
     });
   });
 
-  function renderScanResults(res, scan) {
-    $('scanResultCard').style.display = 'block';
-    $('scanScoreKpis').innerHTML = `
+  const DURUM_ROZETI = {
+    DOGRU: '<span class="badge badge-green">✅ Doğru</span>',
+    YANLIS: '<span class="badge badge-red">❌ Yanlış</span>',
+    CIFT: '<span class="badge badge-purple">⚠️ Çift İşaret</span>',
+    BOS: '<span class="badge badge-gray">⬜ Boş</span>',
+  };
+  const scoreKpis = (res) => `
       <div class="kpi green"><div class="kpi-label">Doğru</div><div class="kpi-val">${res.dogru_sayisi}</div></div>
       <div class="kpi red"><div class="kpi-label">Yanlış / Çift</div><div class="kpi-val">${res.yanlis_sayisi} <small style="font-size:13px;">(${res.cift_isaret_sayisi} Çift)</small></div></div>
       <div class="kpi amber"><div class="kpi-label">Boş</div><div class="kpi-val">${res.bos_sayisi}</div></div>
       <div class="kpi blue"><div class="kpi-label">Net / Puan</div><div class="kpi-val">${res.puan}</div><div class="kpi-sub">Net: ${res.net_sayisi} / ${res.soru_sayisi}</div></div>
     `;
 
+  function renderScanResults(res, scan) {
+    $('scanResultCard').style.display = 'block';
+    $('scanScoreKpis').innerHTML = scoreKpis(res);
+
     $('scanResultTableBody').innerHTML = res.detaylar
       .map((d, i) => {
         const fillPct = scan ? Math.round((scan.fillRatios[i] || 0) * 100) : 0;
-        let badge = '<span class="badge badge-gray">⬜ Boş</span>';
-        if (d.durum === 'DOGRU') badge = '<span class="badge badge-green">✅ Doğru</span>';
-        else if (d.durum === 'YANLIS') badge = '<span class="badge badge-red">❌ Yanlış</span>';
-        else if (d.durum === 'CIFT') badge = '<span class="badge badge-purple">⚠️ Çift İşaret</span>';
         return `
           <tr>
             <td><b>Soru ${d.soru_no}</b></td>
             <td><b>${d.isaretlenen}</b></td>
             <td>${d.dogru_cevap}</td>
             <td>${fillPct}%</td>
-            <td>${badge}</td>
+            <td>${DURUM_ROZETI[d.durum]}</td>
           </tr>
         `;
       })
       .join('');
   }
 
-  $('btnPrintCard').addEventListener('click', () => {
-    if (!state.lastEvalResult) return;
-    const r = state.lastEvalResult;
+  $('btnPrintCard').addEventListener('click', () => state.lastEvalResult && printCard(state.lastEvalResult));
+
+  function printCard(r) {
     const win = window.open('', '_blank', 'width=820,height=900');
     win.document.write(`
       <!DOCTYPE html><html lang="tr"><head><meta charset="UTF-8"><title>Sınav Karnesi - ${esc(r.ad_soyad)}</title>
@@ -980,7 +1074,7 @@
       </tbody></table><script>window.print();<\/script></body></html>
     `);
     win.document.close();
-  });
+  }
 
   // ==================== SEKME 2: SINAV & CEVAP ANAHTARI CRUD ====================
   // state.keyDraft yazılan şıkları tutar; soru sayısı değişince girilenler kaybolmaz
@@ -1514,6 +1608,7 @@
         okul_no: no || `FILE${String(i + 1).padStart(3, '0')}`,
         ad_soyad: cleanName.replace(no || '', '').replace(/[_\-\s]+/g, ' ').trim() || cleanName,
         cevaplar: scan.answers,
+        goruntu_id: await ApiClient.savePaper(scan.stages.warped),
       });
     }
     await dispatchBulkBatch(exam.id, forms);

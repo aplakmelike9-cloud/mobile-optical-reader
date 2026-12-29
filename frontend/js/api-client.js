@@ -500,6 +500,28 @@ const ApiClient = (() => {
     return (await request('GET', '/api/v1/profile/readings')).data;
   }
 
+  // Bir öğrencinin kağıdı ve soru soru değerlendirmesi
+  async function getResult(r) {
+    if (!backendOnline) {
+      const { exams, results } = getOfflineStore();
+      const found = results.find((x) => x.sinav_id == r.sinav_id && x.okul_no === r.okul_no);
+      const exam = exams.find((e) => e.id == r.sinav_id);
+      return { ...r, ...found, ad_soyad: r.ad_soyad, kitapcik: exam?.kitapcik, goruntu: null };
+    }
+    return (await request('GET', `/api/v1/results/${r.id}`)).data;
+  }
+
+  // Okutulan kağıdı saklar. Saklanamazsa okuma yine kaydedilir, yalnızca görüntüsü olmaz.
+  async function savePaper(canvas) {
+    if (!backendOnline) return null;
+    try {
+      return (await request('POST', '/api/v1/papers', { goruntu: canvas.toDataURL('image/jpeg', 0.8) })).goruntu_id;
+    } catch (err) {
+      console.warn('Kağıt görüntüsü saklanamadı:', err.message);
+      return null;
+    }
+  }
+
   async function getExamResults(examId) {
     if (!backendOnline) {
       return getOfflineStore().results.filter((r) => r.sinav_id == examId);
@@ -576,6 +598,8 @@ const ApiClient = (() => {
     clearAuth,
     isServerUp,
     getReadings,
+    getResult,
+    savePaper,
     getStudents,
     addStudent,
     removeStudent,
