@@ -31,6 +31,7 @@ CREATE TABLE sinav_sonuclari (
     puan TEXT NOT NULL DEFAULT '0.00',
     islem_suresi_ms INTEGER NOT NULL DEFAULT 0,
     okuma_kaynagi TEXT NOT NULL DEFAULT 'dosya',
+    goruntu_id TEXT NULL,
     okunma_tarihi TEXT NOT NULL DEFAULT (datetime('now')),
     UNIQUE(sinav_id, ogrenci_id)
 );
