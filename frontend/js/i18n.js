@@ -57,7 +57,6 @@ const I18n = (() => {
     'Öğrenci adı veya okul no ara': 'Search student name or number',
     'Sıralama': 'Sort',
     'Sınav': 'Exam',
-    'Sınava göre, derece sırasıyla': 'By exam, in rank order',
     'Tarihe göre, en yeni üstte': 'By date, newest first',
     'Öğrenci adına göre (A-Z)': 'By student name (A-Z)',
     'Derece': 'Rank',
@@ -71,7 +70,6 @@ const I18n = (() => {
     'Bölüm': 'Department',
     'Bölüm belirtilmemiş': 'No department',
     'Tüm bölümler': 'All departments',
-    '🏫 Bölüm belirtilmemiş': '🏫 No department',
     'Bölümü yazın veya seçin, örn: Dış Ticaret': 'Type or choose the department, e.g. Dış Ticaret',
     'Örn: Dış Ticaret': 'E.g. Dış Ticaret',
     'Bölüm ve sınava göre, derece sırasıyla': 'By department and exam, in rank order',
@@ -127,7 +125,6 @@ const I18n = (() => {
     'En az 6 karakter': 'At least 6 characters',
     'En az 1 büyük harf': 'At least 1 uppercase letter',
     'En az 1 noktalama işareti (örn: . , ! ?)': 'At least 1 punctuation mark (e.g. . , ! ?)',
-    '👤 Hesabım': '👤 My Account',
     'Kapat': 'Close',
     'Mevcut şifre': 'Current password',
     'Yeni şifre': 'New password',
@@ -150,7 +147,6 @@ const I18n = (() => {
     'Sunucuya ulaşılamıyor. BASLAT.bat dosyasını çalıştırıp sayfayı yenileyin.': 'The server cannot be reached. Run BASLAT.bat and refresh the page.',
     'Çok fazla deneme. Biraz sonra tekrar deneyin.': 'Too many attempts. Try again shortly.',
     'Bu tarayıcı çevrimdışı şifrelemeyi desteklemiyor. BASLAT.bat ile sunucuyu açın.': 'This browser does not support offline encryption. Start the server with BASLAT.bat.',
-
     // Üst çubuk ve sekmeler
     'Optik Sınav Okuma ve Değerlendirme Sistemi': 'Optical Exam Reading and Grading System',
     'T.C. Tokat Gaziosmanpaşa Üniversitesi • Niksar MYO • Melike Aplak (254309023)': 'Tokat Gaziosmanpaşa University • Niksar MYO • Melike Aplak (254309023)',
@@ -158,7 +154,6 @@ const I18n = (() => {
     'Sunucu Çevrimiçi': 'Server Online',
     'Çevrimdışı Yerel Mod': 'Offline Local Mode',
     '⚡ Görüntü İşleme Hazır': '⚡ Image Processing Ready',
-    '⚡ Görüntü İşleme Hazır (OpenCV)': '⚡ Image Processing Ready (OpenCV)',
     'Koyu / Açık Tema': 'Dark / Light Theme',
     '🌙 Tema': '🌙 Theme',
     '🌙 Koyu Tema': '🌙 Dark Theme',
@@ -168,7 +163,6 @@ const I18n = (() => {
     '🖨️ Optik Form Üretici': '🖨️ Form Generator',
     '⚡ Toplu Okuma Kuyruğu': '⚡ Bulk Reading',
     '📊 Analiz, Rapor & Sistem': '📊 Analytics & Reports',
-
     // Filtre ve ortak alanlar
     'Akademik Yıl': 'Academic Year',
     'Dönem': 'Term',
@@ -193,7 +187,6 @@ const I18n = (() => {
     'Filtreye uyan sınav yok. Üstteki filtreyi temizleyin.': 'No exams match the filters. Clear the filters above.',
     'Henüz sınavınız yok. "Sınav & Cevap Anahtarı" sekmesinden ilk sınavınızı oluşturun.': 'You have no exams yet. Create your first one in the "Exams & Answer Key" tab.',
     'Henüz sınavınız yok. Soldaki formdan ilk sınavınızı ekleyin.': 'You have no exams yet. Add your first one with the form on the left.',
-
     // Tarama
     '1️⃣ Sınav ve Öğrenci Bilgileri': '1️⃣ Exam and Student Details',
     'Aktif sınavı seçin; okutulan formun sonucu otomatik kaydedilir.': 'Select the active exam; the result of each scanned form is saved automatically.',
@@ -260,7 +253,6 @@ const I18n = (() => {
     'Öğrencinin okul numarasını girip "Formu Tara" düğmesine basın.': 'Enter the student number and press "Scan and Grade".',
     'Örnek form 10 soruluktur. Önce 10 soruluk bir sınav oluşturun.': 'The sample form has 10 questions. Create a 10-question exam first.',
     'Geçersiz veya boş görüntü.': 'Invalid or empty image.',
-
     // Sınavlar
     '➕ Yeni Sınav ve Cevap Anahtarı': '➕ New Exam and Answer Key',
     'Dersi, dönemi, soru sayısını (5–200) ve cevap anahtarını kendiniz belirleyin.': 'Set the course, term, number of questions (5–200) and answer key yourself.',
@@ -313,27 +305,17 @@ const I18n = (() => {
     'Bu sınav ve bağlı tüm cevap anahtarı/sonuçları silinsin mi? Bu işlem geri alınamaz.': 'Delete this exam with its answer key and all results? This cannot be undone.',
     'Sınav bulunamadı.': 'Exam not found.',
     'Ders bulunamadı.': 'Course not found.',
-
     // Form üretici
     '🖨️ Yazdırılabilir Optik Form Üretici': '🖨️ Printable Form Generator',
     '4 köşe referans kareli, sistemle %100 uyumlu A4 optik form oluşturun.': 'Create an A4 answer sheet with 4 corner markers that this system can read.',
-    'Sınav Şablonu': 'Exam Template',
     'Kurum Başlığı': 'Institution Title',
-    'Öğrenci Adı (Opsiyonel)': 'Student Name (optional)',
     'Boş bırakılırsa elle doldurulur': 'Leave empty to fill in by hand',
-    'Okul No (Opsiyonel)': 'Student Number (optional)',
     'Form Türü': 'Form Type',
-    'Boş Yazdırılabilir Optik Form': 'Blank Printable Form',
-    'Simüle Doldurulmuş (Temiz)': 'Simulated Answers (clean)',
-    'Simüle Doldurulmuş (Eğik Perspektif + Gölge + Çift İşaret)': 'Simulated Answers (skew + shadow + double mark)',
     '🎨 Formu Oluştur': '🎨 Create Form',
     '⬇️ PNG İndir': '⬇️ Download PNG',
     '🖨️ Yazdır / PDF': '🖨️ Print / PDF',
-    '🚀 Doğrudan Tarayıcıda Okut': '🚀 Send to Scanner',
     '👁️ Optik Form Önizleme': '👁️ Form Preview',
     'Optik form PNG olarak indirildi!': 'The form was downloaded as PNG.',
-    'Önce bir sınav oluşturun.': 'Create an exam first.',
-
     // Toplu okuma
     '⚡ Toplu Optik Okuma Kuyruğu': '⚡ Bulk Reading Queue',
     'Onlarca / yüzlerce optik formu tek seferde arka planda okuyun.': 'Read tens or hundreds of forms at once in the background.',
@@ -359,7 +341,6 @@ const I18n = (() => {
     '✓ Kaydedildi': '✓ Saved',
     'Hata': 'Error',
     'Kayıtlı kuyruk işi bulunamadı.': 'No saved jobs found.',
-
     // Analiz
     '📊 Sınav İstatistikleri ve Soru Bazlı Madde Analizi': '📊 Exam Statistics and Item Analysis',
     'Sınıf başarısı, puan dağılımı ve Excel/CSV dışa aktarım.': 'Class performance, score distribution and Excel/CSV export.',
@@ -384,7 +365,6 @@ const I18n = (() => {
     'Bu sınav için henüz okunan kağıt yok.': 'No papers have been read for this exam yet.',
     'Gösterilecek sınav yok.': 'No exam to show.',
     'Excel/CSV raporu indirildi.': 'The Excel/CSV report was downloaded.',
-
     // Yönetici paneli
     '🛡️ Sunucu Sağlığı, Güvenlik & Veritabanı': '🛡️ Server Health, Security & Database',
     '⏱️ Zaman Aşımı Testi': '⏱️ Timeout Test',
@@ -400,7 +380,6 @@ const I18n = (() => {
     'Veritabanı İndeksleri:': 'Database Indexes:',
     'Tablo Kayıt Sayıları:': 'Table Row Counts:',
     'Henüz log kaydı yok.': 'No log entries yet.',
-    'Sunucu çevrimdışı modda; canlı HTTP logları sunucu başlatıldığında burada görünür.': 'The server is offline; live logs appear here once it is started.',
   };
 
   // İçinde sayı ya da isim geçen metinler
@@ -414,9 +393,6 @@ const I18n = (() => {
     [/^(\d+) form$/, '$1 forms'],
     [/^Ortalama ([\d.]+)$/, 'Average $1'],
     [/^Hoş geldiniz, (.+)!$/, 'Welcome, $1!'],
-    [/^👨‍🏫 Öğretmen: (.+)$/, '👨‍🏫 Teacher: $1'],
-    [/^👑 Yönetici: (.+)$/, '👑 Admin: $1'],
-    [/^👀 Gözetmen: (.+)$/, '👀 Proctor: $1'],
     [/^Çok fazla giriş denemesi\. (\d+) saniye sonra tekrar deneyin\.$/, 'Too many sign-in attempts. Try again in $1 seconds.'],
     [/^(\d+) \/ (\d+) sınav$/, '$1 / $2 exams'],
     [/^(\d+) sınav$/, '$1 exams'],
@@ -438,7 +414,6 @@ const I18n = (() => {
     [/^Şu soruların cevabı seçilmedi: (.+) ve (\d+) soru daha$/, 'No answer selected for questions: $1 and $2 more'],
     [/^Şu soruların cevabı seçilmedi: (.+)$/, 'No answer selected for questions: $1'],
     [/^(.+) dersi eklendi\.$/, 'The course $1 was added.'],
-    [/^Sınav oluşturulamadı: (.+)$/, 'The exam could not be created: $1'],
     [/^"(.+)" yüklendi\. Otomatik tarama başlatılıyor\.\.\.$/, '"$1" was loaded. Scanning...'],
     [/^Kameraya erişilemedi: (.+)\. Belge yükleme modunu kullanabilirsiniz\.$/, 'Could not access the camera: $1. You can upload a file instead.'],
     [/^✓ (\d+) Köşe$/, '✓ $1 Corners'],
@@ -543,5 +518,3 @@ const I18n = (() => {
 
   return { t: (text) => (lang === 'en' ? toEnglish(text) : text) };
 })();
-
-window.I18n = I18n;

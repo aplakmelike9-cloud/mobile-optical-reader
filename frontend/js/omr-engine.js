@@ -1,137 +1,50 @@
 /**
- * Gelişmiş OMR (Optical Mark Recognition) Görüntü İşleme Motoru
- * ------------------------------------------------------------
- * 5 Aşamalı Bilgisayarlı Görü Boru Hattı:
- *   1. Gri Tonlama (Luminance Grayscale)
- *   2. Gaussian Blur (5x5 Gürültü Giderme)
- *   3. Adaptive Thresholding (Integral Image Yerel Ortalama Eşikleme — Gölgeye Dayanıklı)
- *   4. 4 Köşe Referans Karesi Tespiti + 3x3 Homography Perspektif Düzeltme (Perspective Transform)
- *   5. Dairesel Maskeli Baloncuk Yoğunluk Analizi (Doğru / Yanlış / Boş / Çift İşaretleme)
- *
- * OpenCV.js yüklüyse hızlandırılmış çekirdekle senkronize olur; yüklenmese dahi
- * kendi saf JS bilgisayarlı görü çekirdeğiyle %100 çevrimdışı ve anlık çalışır.
+ * Optik İşaret Okuma (OMR) Görüntü İşleme Motoru
+ * ----------------------------------------------
+ *   1. Gri tonlama
+ *   2. Gaussian bulanıklaştırma (5x5, gürültü giderme)
+ *   3. Uyarlamalı eşikleme (yerel ortalamaya göre; gölgeye dayanıklı)
+ *   4. 4 köşe referans karesinin bulunması + perspektif düzeltme (3x3 homografi)
+ *   5. Dairesel maskeyle baloncuk doluluk ölçümü (doğru / yanlış / boş / çift işaret)
+ * Tamamı tarayıcıda, ek kütüphane olmadan çalışır.
  */
-
 const OMREngine = (() => {
   const OPTIONS = ['A', 'B', 'C', 'D', 'E'];
+  // Düzeltilmiş formun ölçüsü; bütün koordinatlar bu uzaydadır
   const CANON_W = 760;
   const CANON_H = 960;
 
-  // Standart 4 Köşe Fiducial Merkezleri (ornek_optik_form.png ve FormGenerator ile sub-pixel uyumlu)
+  // 4 köşe referans karesinin merkezleri (FormGenerator ile aynı)
+  const [LEFT, RIGHT, TOP, BOTTOM] = [0.0592 * CANON_W, 0.9421 * CANON_W, 0.0469 * CANON_H, 0.9542 * CANON_H];
   const CANON_FIDUCIALS = {
-    tl: { x: 0.0592 * CANON_W, y: 0.0469 * CANON_H },
-    tr: { x: 0.9421 * CANON_W, y: 0.0469 * CANON_H },
-    br: { x: 0.9421 * CANON_W, y: 0.9542 * CANON_H },
-    bl: { x: 0.0592 * CANON_W, y: 0.9542 * CANON_H },
+    tl: { x: LEFT, y: TOP },
+    tr: { x: RIGHT, y: TOP },
+    br: { x: RIGHT, y: BOTTOM },
+    bl: { x: LEFT, y: BOTTOM },
   };
 
-  /**
-   * Soru sayısına göre standart baloncuk koordinat şablonunu döndürür (Canonical 760x960 uzayında).
-   * - 5–10 soru: Tek sütun, ornek_optik_form.png ile sub-pixel (%100) hizalı
-   * - 11–25 soru: Tek sütun kompakt düzen
-   * - 26–50 soru: 2 sütun (sütun başına 25 soru)
-   * - 51–100 soru: 4 sütun (sütun başına 25 soru)
-   * - 101–200 soru: 5 sütun (sütun başına en fazla 40 soru), baloncuklar küçük olduğu için 2 kat çözünürlük
-   */
+  // Soru sayısına göre form düzeni. x(c, o): c. sütundaki o. şıkkın yeri, radius(s): satır aralığına göre yarıçap
+  const between = (min, max, v) => Math.min(max, Math.max(min, Math.floor(v)));
+  const LAYOUTS = [
+    { max: 10, columns: 1, x: (c, o) => [0.2672, 0.4041, 0.5409, 0.6777, 0.8146][o] * CANON_W, radius: () => 19, startY: 0.2932 * CANON_H, step: 0.0657 * CANON_H },
+    { max: 25, columns: 1, x: (c, o) => [0.28, 0.41, 0.54, 0.67, 0.80][o] * CANON_W, radius: (s) => between(9, 14, s * 0.36) },
+    { max: 50, columns: 2, x: (c, o) => 132 + c * 324 + o * 44, radius: (s) => between(8, 12, s * 0.35) },
+    { max: 100, columns: 4, x: (c, o) => 86 + c * 164 + o * 25, radius: (s) => between(7, 9.5, s * 0.34) },
+    // Baloncuklar küçük olduğu için 2 kat çözünürlükte okunur
+    { max: 200, columns: 5, x: (c, o) => 82 + c * 132 + o * 20, radius: () => 6.4, startY: 228, endY: 882, scale: 2 },
+  ];
+
   function getLayoutGeometry(numQuestions) {
-    const bubbles = [];
-    if (numQuestions <= 10) {
-      // ornek_optik_form.png ile sub-pixel uyumlu geometri
-      const colXs = [0.2672, 0.4041, 0.5409, 0.6777, 0.8146].map((r) => r * CANON_W);
-      const startY = 0.2932 * CANON_H;
-      const stepY = 0.0657 * CANON_H;
-      const radius = 19;
-      for (let q = 0; q < numQuestions; q++) {
-        const cy = startY + q * stepY;
-        bubbles.push({
-          qIndex: q,
-          cy,
-          radius,
-          options: colXs.map((cx, oi) => ({ opt: OPTIONS[oi], cx, cy, r: radius })),
-        });
-      }
-      return { columns: 1, rowsPerCol: numQuestions, bubbles };
-    }
-
-    if (numQuestions <= 25) {
-      const colXs = [0.28, 0.41, 0.54, 0.67, 0.80].map((r) => r * CANON_W);
-      const startY = 236;
-      const endY = 875;
-      const stepY = (endY - startY) / Math.max(1, numQuestions - 1);
-      const radius = Math.min(14, Math.max(9, Math.floor(stepY * 0.36)));
-      for (let q = 0; q < numQuestions; q++) {
-        const cy = startY + q * stepY;
-        bubbles.push({
-          qIndex: q,
-          cy,
-          radius,
-          options: colXs.map((cx, oi) => ({ opt: OPTIONS[oi], cx, cy, r: radius })),
-        });
-      }
-      return { columns: 1, rowsPerCol: numQuestions, bubbles };
-    }
-
-    if (numQuestions <= 50) {
-      const rowsPerCol = Math.ceil(numQuestions / 2);
-      const startY = 236;
-      const endY = 875;
-      const stepY = (endY - startY) / Math.max(1, rowsPerCol - 1);
-      const radius = Math.min(12, Math.max(8, Math.floor(stepY * 0.35)));
-      const colStarts = [132, 456];
-      const optStep = 44;
-      for (let q = 0; q < numQuestions; q++) {
-        const c = Math.floor(q / rowsPerCol);
-        const r = q % rowsPerCol;
-        const cy = startY + r * stepY;
-        bubbles.push({
-          qIndex: q,
-          cy,
-          radius,
-          options: OPTIONS.map((opt, oi) => ({ opt, cx: colStarts[c] + oi * optStep, cy, r: radius })),
-        });
-      }
-      return { columns: 2, rowsPerCol, bubbles };
-    }
-
-    if (numQuestions > 100) {
-      const rowsPerCol = Math.ceil(numQuestions / 5);
-      const startY = 228;
-      const endY = 882;
-      const stepY = (endY - startY) / (rowsPerCol - 1);
-      const radius = 6.4;
-      for (let q = 0; q < numQuestions; q++) {
-        const c = Math.floor(q / rowsPerCol);
-        const cy = startY + (q % rowsPerCol) * stepY;
-        bubbles.push({
-          qIndex: q,
-          cy,
-          radius,
-          options: OPTIONS.map((opt, oi) => ({ opt, cx: 82 + c * 132 + oi * 20, cy, r: radius })),
-        });
-      }
-      return { columns: 5, rowsPerCol, bubbles, scale: 2 };
-    }
-
-    // 51–100 soru: 4 sütun (sütun başına 25 soru)
-    const rowsPerCol = Math.ceil(numQuestions / 4);
-    const startY = 236;
-    const endY = 875;
-    const stepY = (endY - startY) / Math.max(1, rowsPerCol - 1);
-    const radius = Math.min(9.5, Math.max(7, Math.floor(stepY * 0.34)));
-    const colStarts = [86, 250, 414, 578];
-    const optStep = 25;
-    for (let q = 0; q < numQuestions; q++) {
+    const { columns, x, radius, startY = 236, endY = 875, step, scale = 1 } = LAYOUTS.find((l) => numQuestions <= l.max);
+    const rowsPerCol = Math.ceil(numQuestions / columns);
+    const stepY = step ?? (endY - startY) / Math.max(1, rowsPerCol - 1);
+    const r = radius(stepY);
+    const bubbles = Array.from({ length: numQuestions }, (_, q) => {
+      const cy = startY + (q % rowsPerCol) * stepY;
       const c = Math.floor(q / rowsPerCol);
-      const r = q % rowsPerCol;
-      const cy = startY + r * stepY;
-      bubbles.push({
-        qIndex: q,
-        cy,
-        radius,
-        options: OPTIONS.map((opt, oi) => ({ opt, cx: colStarts[c] + oi * optStep, cy, r: radius })),
-      });
-    }
-    return { columns: 4, rowsPerCol, bubbles };
+      return { cy, radius: r, options: OPTIONS.map((opt, o) => ({ opt, cx: x(c, o), cy, r })) };
+    });
+    return { columns, rowsPerCol, scale, bubbles };
   }
 
   // ==================== ADIM 1: GRİ TONLAMA ====================
@@ -143,184 +56,107 @@ const OMREngine = (() => {
     return gray;
   }
 
-  // ==================== ADIM 2: GAUSSIAN BLUR (5x5 AYRIK) ====================
-  function gaussianBlur5x5(gray, w, h) {
-    const tmp = new Uint8Array(w * h);
+  // ==================== ADIM 2: GAUSSIAN BLUR ====================
+  // Tek yönde [1, 4, 6, 4, 1] / 16 süzgeci; step: komşu pikselin dizideki uzaklığı
+  function blurPass(src, w, h, step) {
     const out = new Uint8Array(w * h);
-    // Yatay geçiş [1, 4, 6, 4, 1] / 16
-    for (let y = 0; y < h; y++) {
-      const row = y * w;
-      for (let x = 0; x < w; x++) {
-        const xm2 = x < 2 ? 0 : x - 2;
-        const xm1 = x < 1 ? 0 : x - 1;
-        const xp1 = x + 1 >= w ? w - 1 : x + 1;
-        const xp2 = x + 2 >= w ? w - 1 : x + 2;
-        tmp[row + x] =
-          (gray[row + xm2] +
-            (gray[row + xm1] << 2) +
-            gray[row + x] * 6 +
-            (gray[row + xp1] << 2) +
-            gray[row + xp2]) >>
-          4;
-      }
-    }
-    // Dikey geçiş
-    for (let y = 0; y < h; y++) {
-      const ym2 = (y < 2 ? 0 : y - 2) * w;
-      const ym1 = (y < 1 ? 0 : y - 1) * w;
-      const y0 = y * w;
-      const yp1 = (y + 1 >= h ? h - 1 : y + 1) * w;
-      const yp2 = (y + 2 >= h ? h - 1 : y + 2) * w;
-      for (let x = 0; x < w; x++) {
-        out[y0 + x] =
-          (tmp[ym2 + x] + (tmp[ym1 + x] << 2) + tmp[y0 + x] * 6 + (tmp[yp1 + x] << 2) + tmp[yp2 + x]) >> 4;
+    const last = step === 1 ? w - 1 : h - 1;
+    for (let y = 0, i = 0; y < h; y++) {
+      for (let x = 0; x < w; x++, i++) {
+        const pos = step === 1 ? x : y;
+        const start = i - pos * step;
+        const m2 = pos < 2 ? start : i - 2 * step;
+        const m1 = pos < 1 ? start : i - step;
+        const p1 = pos + 1 > last ? start + last * step : i + step;
+        const p2 = pos + 2 > last ? start + last * step : i + 2 * step;
+        out[i] = (src[m2] + (src[m1] << 2) + src[i] * 6 + (src[p1] << 2) + src[p2]) >> 4;
       }
     }
     return out;
   }
+  const gaussianBlur5x5 = (gray, w, h) => blurPass(blurPass(gray, w, h, 1), w, h, w);
 
-  // ==================== ADIM 3: ADAPTIVE THRESHOLDING (INTEGRAL IMAGE) ====================
-  function adaptiveThresholdInv(gray, w, h, blockRadius = 19, C = 16) {
-    // Integral görüntü: O(W*H) sabit zamanda yerel ortalama
+  // ==================== ADIM 3: UYARLAMALI EŞİKLEME ====================
+  // Integral görüntü: herhangi bir dikdörtgenin toplamı sabit sürede bulunur
+  function integralImage(values, w, h) {
     const stride = w + 1;
-    const integral = new Int32Array((w + 1) * (h + 1));
+    const integral = new Int32Array(stride * (h + 1));
     for (let y = 1; y <= h; y++) {
       let rowSum = 0;
-      const gOff = (y - 1) * w;
-      const iOff = y * stride;
-      const prevOff = (y - 1) * stride;
       for (let x = 1; x <= w; x++) {
-        rowSum += gray[gOff + x - 1];
-        integral[iOff + x] = integral[prevOff + x] + rowSum;
+        rowSum += values[(y - 1) * w + x - 1];
+        integral[y * stride + x] = integral[(y - 1) * stride + x] + rowSum;
       }
     }
+    return (x1, y1, x2, y2) =>
+      integral[(y2 + 1) * stride + x2 + 1] - integral[y1 * stride + x2 + 1] - integral[(y2 + 1) * stride + x1] + integral[y1 * stride + x1];
+  }
 
+  // Çevresinden belirgin koyu olan piksel (mürekkep) 255, kağıt 0 olur
+  function adaptiveThresholdInv(gray, w, h, blockRadius, C) {
+    const sum = integralImage(gray, w, h);
     const bin = new Uint8Array(w * h);
     for (let y = 0; y < h; y++) {
       const y1 = Math.max(0, y - blockRadius);
       const y2 = Math.min(h - 1, y + blockRadius);
-      const rowOff = y * w;
       for (let x = 0; x < w; x++) {
         const x1 = Math.max(0, x - blockRadius);
         const x2 = Math.min(w - 1, x + blockRadius);
-        const area = (x2 - x1 + 1) * (y2 - y1 + 1);
-        const sum =
-          integral[(y2 + 1) * stride + (x2 + 1)] -
-          integral[y1 * stride + (x2 + 1)] -
-          integral[(y2 + 1) * stride + x1] +
-          integral[y1 * stride + x1];
-        const mean = sum / area;
-        // Ters ikili eşikleme: koyu mürekkep = 255, açık kağıt = 0
-        bin[rowOff + x] = gray[rowOff + x] < mean - C ? 255 : 0;
+        const mean = sum(x1, y1, x2, y2) / ((x2 - x1 + 1) * (y2 - y1 + 1));
+        bin[y * w + x] = gray[y * w + x] < mean - C ? 255 : 0;
       }
     }
     return bin;
   }
 
-  // ==================== ADIM 4: 4 KÖŞE FİDUCİAL TESPİTİ ====================
+  // ==================== ADIM 4: 4 KÖŞE TESPİTİ VE PERSPEKTİF ====================
   function detectFiducialCorners(bin, w, h) {
-    // Her köşe bölgesinde dolu siyah kareyi (block window convolution) bul
     const boxSize = Math.max(12, Math.round(Math.min(w, h) * 0.044));
     const half = Math.floor(boxSize / 2);
+    const sum = integralImage(bin, w, h);
 
-    // Integral of binary (0/1)
-    const stride = w + 1;
-    const integ = new Int32Array((w + 1) * (h + 1));
-    for (let y = 1; y <= h; y++) {
-      let rs = 0;
-      const bOff = (y - 1) * w;
-      const iOff = y * stride;
-      const pOff = (y - 1) * stride;
-      for (let x = 1; x <= w; x++) {
-        rs += bin[bOff + x - 1] ? 1 : 0;
-        integ[iOff + x] = integ[pOff + x] + rs;
-      }
-    }
-
-    function findCornerBox(xMin, xMax, yMin, yMax) {
-      let bestScore = -1;
-      let bestX = (xMin + xMax) / 2;
-      let bestY = (yMin + yMax) / 2;
-      const area = boxSize * boxSize;
-      const step = 2;
-
-      for (let cy = Math.max(half, yMin); cy <= Math.min(h - half - 1, yMax); cy += step) {
-        const y1 = cy - half;
-        const y2 = cy + half - 1;
-        for (let cx = Math.max(half, xMin); cx <= Math.min(w - half - 1, xMax); cx += step) {
-          const x1 = cx - half;
-          const x2 = cx + half - 1;
-          const darkCount =
-            integ[(y2 + 1) * stride + (x2 + 1)] -
-            integ[y1 * stride + (x2 + 1)] -
-            integ[(y2 + 1) * stride + x1] +
-            integ[y1 * stride + x1];
-          const fill = darkCount / area;
-          if (fill > bestScore) {
-            bestScore = fill;
-            bestX = cx;
-            bestY = cy;
-          }
+    // Bölgedeki en dolu kareyi bulur, sonra ağırlık merkezine oturtur
+    function findCorner(xMin, xMax, yMin, yMax) {
+      let best = { fill: -1 };
+      for (let y = Math.max(half, yMin); y <= Math.min(h - half - 1, yMax); y += 2) {
+        for (let x = Math.max(half, xMin); x <= Math.min(w - half - 1, xMax); x += 2) {
+          const fill = sum(x - half, y - half, x + half - 1, y + half - 1) / 255 / (boxSize * boxSize);
+          if (fill > best.fill) best = { fill, x, y };
         }
       }
+      if (best.fill < 0.55) return null;
 
-      if (bestScore < 0.55) {
-        return { found: false, x: bestX, y: bestY, score: bestScore };
-      }
-
-      // İnce merkez ağırlık merkezi (centroid refinement)
-      let sx = 0, sy = 0, cnt = 0;
-      const rRef = Math.round(half * 1.15);
-      for (let y = Math.max(0, bestY - rRef); y <= Math.min(h - 1, bestY + rRef); y++) {
-        for (let x = Math.max(0, bestX - rRef); x <= Math.min(w - 1, bestX + rRef); x++) {
-          if (bin[y * w + x]) {
-            sx += x;
-            sy += y;
-            cnt++;
-          }
+      let sx = 0, sy = 0, count = 0;
+      const r = Math.round(half * 1.15);
+      for (let y = Math.max(0, best.y - r); y <= Math.min(h - 1, best.y + r); y++) {
+        for (let x = Math.max(0, best.x - r); x <= Math.min(w - 1, best.x + r); x++) {
+          if (bin[y * w + x]) { sx += x; sy += y; count++; }
         }
       }
-      return {
-        found: true,
-        x: cnt > 0 ? sx / cnt : bestX,
-        y: cnt > 0 ? sy / cnt : bestY,
-        score: bestScore,
-      };
+      return { x: sx / count, y: sy / count };
     }
 
     const qx = Math.round(w * 0.24);
     const qy = Math.round(h * 0.22);
-    const tl = findCornerBox(0, qx, 0, qy);
-    const tr = findCornerBox(w - qx, w - 1, 0, qy);
-    const bl = findCornerBox(0, qx, h - qy, h - 1);
-    const br = findCornerBox(w - qx, w - 1, h - qy, h - 1);
-
-    const allFound = tl.found && tr.found && bl.found && br.found;
-    return { allFound, tl, tr, br, bl };
+    const corners = [ // sol üst, sağ üst, sağ alt, sol alt
+      findCorner(0, qx, 0, qy),
+      findCorner(w - qx, w - 1, 0, qy),
+      findCorner(w - qx, w - 1, h - qy, h - 1),
+      findCorner(0, qx, h - qy, h - 1),
+    ];
+    return corners.every(Boolean) ? corners : null;
   }
 
-  // ==================== 3x3 PROJECTIVE HOMOGRAPHY SOLVER ====================
+  // dst(x, y) -> src(u, v) dönüşümünü 4 nokta çiftinden çözer (Gauss-Jordan, kısmi pivotlama)
   function computeHomography(dstPts, srcPts) {
-    // dst(x, y) -> src(u, v) dönüşümü (inverse warping için doğrudan kullanılır)
-    const A = [];
-    const b = [];
-    for (let i = 0; i < 4; i++) {
-      const x = dstPts[i].x, y = dstPts[i].y;
-      const u = srcPts[i].x, v = srcPts[i].y;
-      A.push([x, y, 1, 0, 0, 0, -u * x, -u * y]);
-      b.push(u);
-      A.push([0, 0, 0, x, y, 1, -v * x, -v * y]);
-      b.push(v);
-    }
-
-    // Gauss-Jordan kısmi pivotlama (8x8)
     const n = 8;
-    const M = A.map((row, i) => [...row, b[i]]);
+    const M = dstPts.flatMap(({ x, y }, i) => {
+      const { x: u, y: v } = srcPts[i];
+      return [[x, y, 1, 0, 0, 0, -u * x, -u * y, u], [0, 0, 0, x, y, 1, -v * x, -v * y, v]];
+    });
     for (let col = 0; col < n; col++) {
       let maxRow = col;
-      for (let r = col + 1; r < n; r++) {
-        if (Math.abs(M[r][col]) > Math.abs(M[maxRow][col])) maxRow = r;
-      }
+      for (let r = col + 1; r < n; r++) if (Math.abs(M[r][col]) > Math.abs(M[maxRow][col])) maxRow = r;
       [M[col], M[maxRow]] = [M[maxRow], M[col]];
       const pivot = M[col][col] || 1e-12;
       for (let c = col; c <= n; c++) M[col][c] /= pivot;
@@ -330,294 +166,165 @@ const OMREngine = (() => {
         for (let c = col; c <= n; c++) M[r][c] -= factor * M[col][c];
       }
     }
-    const h = M.map((row) => row[n]);
-    return [h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7], 1];
+    return [...M.map((row) => row[n]), 1];
   }
 
-  function warpPerspectiveRGBA(srcRGBA, srcW, srcH, H, dstW, dstH) {
-    const out = new Uint8ClampedArray(dstW * dstH * 4);
+  // Kaynağı düzleştirir; ara pikseller komşu 4 pikselden hesaplanır (bilineer), dışarıda kalan yer beyazdır
+  function warpPerspective({ data: src, width: srcW, height: srcH }, H, dstW, dstH) {
+    const out = new Uint8ClampedArray(dstW * dstH * 4).fill(255);
     for (let y = 0; y < dstH; y++) {
       for (let x = 0; x < dstW; x++) {
         const denom = H[6] * x + H[7] * y + H[8];
         const sx = (H[0] * x + H[1] * y + H[2]) / denom;
         const sy = (H[3] * x + H[4] * y + H[5]) / denom;
-        const dIdx = (y * dstW + x) * 4;
         const ix = Math.floor(sx);
         const iy = Math.floor(sy);
-        if (ix >= 0 && ix < srcW - 1 && iy >= 0 && iy < srcH - 1) {
-          const fx = sx - ix;
-          const fy = sy - iy;
-          const i00 = (iy * srcW + ix) * 4;
-          const i10 = i00 + 4;
-          const i01 = i00 + srcW * 4;
-          const i11 = i01 + 4;
-          const w00 = (1 - fx) * (1 - fy);
-          const w10 = fx * (1 - fy);
-          const w01 = (1 - fx) * fy;
-          const w11 = fx * fy;
-          out[dIdx] = srcRGBA[i00] * w00 + srcRGBA[i10] * w10 + srcRGBA[i01] * w01 + srcRGBA[i11] * w11;
-          out[dIdx + 1] = srcRGBA[i00 + 1] * w00 + srcRGBA[i10 + 1] * w10 + srcRGBA[i01 + 1] * w01 + srcRGBA[i11 + 1] * w11;
-          out[dIdx + 2] = srcRGBA[i00 + 2] * w00 + srcRGBA[i10 + 2] * w10 + srcRGBA[i01 + 2] * w01 + srcRGBA[i11 + 2] * w11;
-          out[dIdx + 3] = 255;
-        } else {
-          out[dIdx] = 255;
-          out[dIdx + 1] = 255;
-          out[dIdx + 2] = 255;
-          out[dIdx + 3] = 255;
+        if (ix < 0 || ix >= srcW - 1 || iy < 0 || iy >= srcH - 1) continue;
+        const fx = sx - ix;
+        const fy = sy - iy;
+        const d = (y * dstW + x) * 4;
+        const s = (iy * srcW + ix) * 4;
+        const below = s + srcW * 4;
+        for (let c = 0; c < 3; c++) {
+          out[d + c] = src[s + c] * ((1 - fx) * (1 - fy)) + src[s + 4 + c] * (fx * (1 - fy))
+            + src[below + c] * ((1 - fx) * fy) + src[below + 4 + c] * (fx * fy);
         }
       }
     }
-    return out;
+    return new ImageData(out, dstW, dstH);
   }
 
-  // ==================== YARDIMCI CANVAS ÇİZİMLERİ ====================
-  function makeCanvas(w, h) {
-    const c = document.createElement('canvas');
-    c.width = w;
-    c.height = h;
-    return c;
+  // ==================== ADIM 5: BALONCUK DOLULUĞU ====================
+  function bubbleFill(bin, w, h, cx, cy, r) {
+    let dark = 0, total = 0;
+    for (let y = Math.max(0, Math.floor(cy - r)); y <= Math.min(h - 1, Math.ceil(cy + r)); y++) {
+      for (let x = Math.max(0, Math.floor(cx - r)); x <= Math.min(w - 1, Math.ceil(cx + r)); x++) {
+        if ((x - cx) ** 2 + (y - cy) ** 2 > r * r) continue;
+        total++;
+        if (bin[y * w + x]) dark++;
+      }
+    }
+    return total ? dark / total : 0;
+  }
+
+  // Çerçeve rengi: mor çift işaret, yeşil doğru, kırmızı yanlış, turuncu öğrencinin kaçırdığı doğru şık
+  function bubbleFrame(isMarked, isDouble, isCorrect, hasKey) {
+    if (isMarked && isDouble) return ['#9333ea', 3];
+    if (isMarked && hasKey) return [isCorrect ? '#16a34a' : '#dc2626', 3.2];
+    if (isMarked) return ['#0284c7', 3];
+    return isCorrect ? ['#f59e0b', 2.6] : ['rgba(34, 197, 94, 0.35)', 1.4];
+  }
+
+  // ==================== YARDIMCILAR ====================
+  function makeCanvas(w, h, source) {
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (source) ctx.drawImage(source, 0, 0, w, h);
+    return { canvas, ctx };
   }
 
   function grayToCanvas(gray, w, h) {
-    const c = makeCanvas(w, h);
-    const ctx = c.getContext('2d');
+    const { canvas, ctx } = makeCanvas(w, h);
     const img = ctx.createImageData(w, h);
-    for (let i = 0, p = 0; i < gray.length; i++, p += 4) {
-      const v = gray[i];
-      img.data[p] = v;
-      img.data[p + 1] = v;
-      img.data[p + 2] = v;
-      img.data[p + 3] = 255;
-    }
+    gray.forEach((v, i) => img.data.set([v, v, v, 255], i * 4));
     ctx.putImageData(img, 0, 0);
-    return c;
+    return canvas;
   }
 
-  // ==================== ANA OPTİK OKUMA BORU HATTI ====================
-  function scanImage(sourceImgOrCanvas, options = {}) {
+  function strokeSquare(ctx, { x, y }, half, color, lineWidth) {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = lineWidth;
+    ctx.strokeRect(x - half, y - half, half * 2, half * 2);
+  }
+
+  // ==================== FORM OKUMA ====================
+  function scanImage(source, { numQuestions = 10, answerKey = [], fillThreshold = 0.34 } = {}) {
     const t0 = performance.now();
-    const numQuestions = options.numQuestions || 10;
-    const answerKey = options.answerKey || [];
-    const fillThreshold = options.fillThreshold ?? 0.34; // Dairesel iç alan doluluk eşiği
     const layout = getLayoutGeometry(numQuestions);
-    const S = layout.scale || 1; // Yoğun formlarda kanonik uzay 2 kat çözünürlükte işlenir
-    const CW = CANON_W * S;
-    const CH = CANON_H * S;
-    const timeoutMs = options.timeoutMs ?? (S > 1 ? 10000 : 2500);
+    const S = layout.scale;
+    const [CW, CH] = [CANON_W * S, CANON_H * S];
+    const timeoutMs = S > 1 ? 10000 : 2500;
 
-    // 0. Kaynak görüntüyü çalışma boyutuna ölçekle (maks 1000px, yoğun formda 2000px — hız + hassasiyet)
-    const rawW = sourceImgOrCanvas.videoWidth || sourceImgOrCanvas.naturalWidth || sourceImgOrCanvas.width;
-    const rawH = sourceImgOrCanvas.videoHeight || sourceImgOrCanvas.naturalHeight || sourceImgOrCanvas.height;
+    // Büyük fotoğraf küçültülür (en çok 1000 px, yoğun formda 2000 px)
+    const rawW = source.videoWidth || source.naturalWidth || source.width;
+    const rawH = source.videoHeight || source.naturalHeight || source.height;
     if (!rawW || !rawH) throw new Error('Geçersiz veya boş görüntü.');
+    const shrink = Math.min(1, (1000 * S) / Math.max(rawW, rawH));
+    const w = Math.max(200, Math.round(rawW * shrink));
+    const h = Math.max(200, Math.round(rawH * shrink));
 
-    const scale = Math.min(1, (1000 * S) / Math.max(rawW, rawH));
-    const w = Math.max(200, Math.round(rawW * scale));
-    const h = Math.max(200, Math.round(rawH * scale));
+    const original = makeCanvas(w, h, source);
+    const pixels = original.ctx.getImageData(0, 0, w, h);
+    const blurred = gaussianBlur5x5(toGrayscale(pixels.data, w, h), w, h);
+    const corners = detectFiducialCorners(adaptiveThresholdInv(blurred, w, h, Math.max(15, Math.round(Math.min(w, h) * 0.03)), 15), w, h);
+    if (performance.now() - t0 > timeoutMs) throw new Error(`Optik işleme ${timeoutMs} ms zaman aşımına uğradı.`);
 
-    const origCanvas = makeCanvas(w, h);
-    const origCtx = origCanvas.getContext('2d', { willReadFrequently: true });
-    origCtx.drawImage(sourceImgOrCanvas, 0, 0, w, h);
-    const origImgData = origCtx.getImageData(0, 0, w, h);
+    // Köşeler bulunduysa kağıt düzleştirilir, bulunamadıysa görüntü olduğu gibi okunur
+    const warped = makeCanvas(CW, CH, corners ? null : original.canvas);
+    if (corners) {
+      const target = Object.values(CANON_FIDUCIALS).map(({ x, y }) => ({ x: x * S, y: y * S }));
+      warped.ctx.putImageData(warpPerspective(pixels, computeHomography(target, corners), CW, CH), 0, 0);
 
-    // 1. Gri Tonlama + 2. Gaussian Blur + 3. Adaptive Thresholding
-    const gray = toGrayscale(origImgData.data, w, h);
-    const blurred = gaussianBlur5x5(gray, w, h);
-    const binOrig = adaptiveThresholdInv(blurred, w, h, Math.max(15, Math.round(Math.min(w, h) * 0.03)), 15);
-
-    if (performance.now() - t0 > timeoutMs) {
-      throw Object.assign(new Error(`Optik işleme ${timeoutMs} ms zaman aşımına uğradı.`), { code: 'TIMEOUT_422' });
+      const { ctx } = original;
+      ctx.strokeStyle = '#06b6d4';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      corners.forEach(({ x, y }) => ctx.lineTo(x, y));
+      ctx.closePath();
+      ctx.stroke();
+      corners.forEach((pt) => strokeSquare(ctx, pt, 16, '#22c55e', 3));
     }
 
-    // 4. 4 Köşe Fiducial Tespiti ve Perspektif Düzeltme
-    const corners = detectFiducialCorners(binOrig, w, h);
+    const bin = adaptiveThresholdInv(gaussianBlur5x5(toGrayscale(warped.ctx.getImageData(0, 0, CW, CH).data, CW, CH), CW, CH), CW, CH, 23 * S, 18);
+    const { canvas: resultCanvas, ctx } = makeCanvas(CW, CH, warped.canvas);
+    ctx.scale(S, S); // Çizimler 760x960 koordinatlarıyla yapılır
+    Object.values(CANON_FIDUCIALS).forEach((pt) => strokeSquare(ctx, pt, 18, '#06b6d4', 3));
 
-    // Ham görüntüye tespit edilen 4 köşeyi işaretle
-    const stage1Canvas = makeCanvas(w, h);
-    const s1Ctx = stage1Canvas.getContext('2d');
-    s1Ctx.drawImage(origCanvas, 0, 0);
-    if (corners.allFound) {
-      s1Ctx.strokeStyle = '#06b6d4';
-      s1Ctx.lineWidth = 3;
-      s1Ctx.beginPath();
-      s1Ctx.moveTo(corners.tl.x, corners.tl.y);
-      s1Ctx.lineTo(corners.tr.x, corners.tr.y);
-      s1Ctx.lineTo(corners.br.x, corners.br.y);
-      s1Ctx.lineTo(corners.bl.x, corners.bl.y);
-      s1Ctx.closePath();
-      s1Ctx.stroke();
-      [corners.tl, corners.tr, corners.br, corners.bl].forEach((pt) => {
-        s1Ctx.strokeStyle = '#22c55e';
-        s1Ctx.lineWidth = 3;
-        s1Ctx.strokeRect(pt.x - 16, pt.y - 16, 32, 32);
-      });
-    }
-
-    const warpedCanvas = makeCanvas(CW, CH);
-    const warpedCtx = warpedCanvas.getContext('2d', { willReadFrequently: true });
-    let perspectiveApplied = false;
-
-    if (corners.allFound) {
-      const dstPts = [CANON_FIDUCIALS.tl, CANON_FIDUCIALS.tr, CANON_FIDUCIALS.br, CANON_FIDUCIALS.bl]
-        .map((pt) => ({ x: pt.x * S, y: pt.y * S }));
-      const srcPts = [corners.tl, corners.tr, corners.br, corners.bl];
-      const H = computeHomography(dstPts, srcPts);
-      const warpedRGBA = warpPerspectiveRGBA(origImgData.data, w, h, H, CW, CH);
-      const wImgData = new ImageData(warpedRGBA, CW, CH);
-      warpedCtx.putImageData(wImgData, 0, 0);
-      perspectiveApplied = true;
-    } else {
-      warpedCtx.drawImage(origCanvas, 0, 0, CW, CH);
-    }
-
-    // Düzeltilmiş kanonik form üzerinde Adaptive Threshold + Baloncuk ROI Analizi
-    const canonData = warpedCtx.getImageData(0, 0, CW, CH);
-    const canonGray = toGrayscale(canonData.data, CW, CH);
-    const canonBlur = gaussianBlur5x5(canonGray, CW, CH);
-    const canonBin = adaptiveThresholdInv(canonBlur, CW, CH, 23 * S, 18);
-
-    // 5. Baloncuk ROI Yoğunluk Ölçümü (Dairesel İç Maske)
-    const roiCanvas = makeCanvas(CW, CH);
-    const roiCtx = roiCanvas.getContext('2d');
-    roiCtx.drawImage(warpedCanvas, 0, 0);
-    roiCtx.scale(S, S); // Aşağıdaki tüm çizimler 760x960 koordinatlarıyla yapılır
-
-    // Kanonik 4 köşeyi vurgula
-    Object.values(CANON_FIDUCIALS).forEach((pt) => {
-      roiCtx.strokeStyle = '#06b6d4';
-      roiCtx.lineWidth = 3;
-      roiCtx.strokeRect(pt.x - 18, pt.y - 18, 36, 36);
-    });
-
-    const detectedAnswers = [];
+    const answers = [];
     const fillRatios = [];
-    const questionDetails = [];
+    layout.bubbles.forEach(({ options }, q) => {
+      const ratios = options.map((b) => bubbleFill(bin, CW, CH, b.cx * S, b.cy * S, Math.max(4, b.r * 0.78) * S));
+      // Boş baloncuğun üzerindeki harf de koyu görünür; satırdaki en düşük iki değer "boş" sayılır
+      const [low1, low2] = [...ratios].sort((a, b) => a - b);
+      const isMarked = ratios.map((r) => r >= fillThreshold && r - (low1 + low2) / 2 >= 0.16);
+      const marked = options.filter((_, o) => isMarked[o]);
+      const answer = marked.length > 1 ? 'CIFT' : marked[0]?.opt || '-';
+      answers.push(answer);
+      fillRatios.push(Number((marked.length === 1 ? ratios[isMarked.indexOf(true)] : Math.max(...ratios)).toFixed(2)));
 
-    for (let q = 0; q < layout.bubbles.length; q++) {
-      const row = layout.bubbles[q];
-      const scores = [];
-
-      for (let oi = 0; oi < row.options.length; oi++) {
-        const b = row.options[oi];
-        const innerR = Math.max(4, b.r * 0.78) * S;
-        const bx = b.cx * S;
-        const by = b.cy * S;
-        const rSq = innerR * innerR;
-        let darkPixels = 0;
-        let totalPixels = 0;
-
-        const y0 = Math.max(0, Math.floor(by - innerR));
-        const y1 = Math.min(CH - 1, Math.ceil(by + innerR));
-        const x0 = Math.max(0, Math.floor(bx - innerR));
-        const x1 = Math.min(CW - 1, Math.ceil(bx + innerR));
-
-        for (let y = y0; y <= y1; y++) {
-          const dy = y - by;
-          for (let x = x0; x <= x1; x++) {
-            const dx = x - bx;
-            if (dx * dx + dy * dy <= rSq) {
-              totalPixels++;
-              // Hem adaptive binary hem yerel koyuluk kontrolü (gölgede bile yüksek kontrastlı karalama tespiti)
-              if (canonBin[y * CW + x] === 255) {
-                darkPixels++;
-              }
-            }
-          }
-        }
-        const ratio = totalPixels > 0 ? darkPixels / totalPixels : 0;
-        scores.push({ opt: b.opt, ratio, b });
-      }
-
-      // Boş baloncuk taban yoğunluğu (satırdaki en düşük 2 değerin ortalaması)
-      const sortedVals = scores.map((s) => s.ratio).sort((a, b) => a - b);
-      const baseline = (sortedVals[0] + sortedVals[1]) / 2;
-
-      const marked = scores.filter(
-        (s) => s.ratio >= fillThreshold && s.ratio - baseline >= 0.16
-      );
-
-      let answer = '-';
-      let maxRatio = Math.max(...scores.map((s) => s.ratio));
-      if (marked.length === 1) {
-        answer = marked[0].opt;
-        maxRatio = marked[0].ratio;
-      } else if (marked.length > 1) {
-        answer = 'CIFT';
-      }
-
-      detectedAnswers.push(answer);
-      fillRatios.push(Number(maxRatio.toFixed(2)));
-      questionDetails.push({ qNo: q + 1, answer, scores, baseline });
-
-      // ROI Görselleştirme
-      const correctOpt = answerKey[q] || null;
-      for (const s of scores) {
-        const isMarked = marked.some((m) => m.opt === s.opt);
-        const isCorrectOpt = correctOpt && s.opt === correctOpt;
-        const boxR = s.b.r + (S > 1 ? 1.5 : 3);
-
-        let stroke = 'rgba(34, 197, 94, 0.35)';
-        let lineW = 1.4;
-
-        if (answer === 'CIFT' && isMarked) {
-          stroke = '#9333ea'; // Mor: Çift İşaretleme
-          lineW = 3;
-        } else if (isMarked && correctOpt) {
-          stroke = isCorrectOpt ? '#16a34a' : '#dc2626'; // Yeşil: Doğru, Kırmızı: Yanlış
-          lineW = 3.2;
-        } else if (isMarked) {
-          stroke = '#0284c7';
-          lineW = 3;
-        } else if (isCorrectOpt && answer !== correctOpt) {
-          stroke = '#f59e0b'; // Turuncu: Doğru şık göstergesi
-          lineW = 2.6;
-        }
-
-        roiCtx.strokeStyle = stroke;
-        roiCtx.lineWidth = lineW;
-        roiCtx.strokeRect(s.b.cx - boxR, s.b.cy - boxR, boxR * 2, boxR * 2);
-      }
-    }
+      options.forEach((b, o) => {
+        const frame = bubbleFrame(isMarked[o], answer === 'CIFT', b.opt === answerKey[q], !!answerKey[q]);
+        strokeSquare(ctx, { x: b.cx, y: b.cy }, b.r + (S > 1 ? 1.5 : 3), ...frame);
+      });
+    });
 
     // Alt özet bandı
     const durationMs = Math.max(18, Math.round(performance.now() - t0));
-    roiCtx.fillStyle = 'rgba(15, 23, 42, 0.88)';
-    roiCtx.fillRect(42, CANON_H - 42, CANON_W - 84, 30);
-    roiCtx.fillStyle = '#e0f2fe';
-    roiCtx.font = 'bold 13px Segoe UI, Arial, sans-serif';
-    roiCtx.textAlign = 'center';
-    const cvTag = typeof window !== 'undefined' && window.cvReady ? 'OpenCV.js + Homography' : 'Adaptive CV + Homography';
-    roiCtx.fillText(
-      `${cvTag} | ${numQuestions * 5} Baloncuk Analiz Edildi | Perspektif: ${perspectiveApplied ? '4 Köşe Hizalandı' : 'Doğrudan'} | ${durationMs} ms`,
-      CANON_W / 2,
-      CANON_H - 22
-    );
+    const bubbleCount = numQuestions * OPTIONS.length;
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+    ctx.fillRect(42, CANON_H - 42, CANON_W - 84, 30);
+    ctx.fillStyle = '#e0f2fe';
+    ctx.font = 'bold 13px Segoe UI, Arial, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(`${bubbleCount} Baloncuk Analiz Edildi | Perspektif: ${corners ? '4 Köşe Hizalandı' : 'Doğrudan'} | ${durationMs} ms`, CANON_W / 2, CANON_H - 22);
 
     return {
-      answers: detectedAnswers,
+      answers,
       fillRatios,
-      questionDetails,
       durationMs,
-      perspectiveApplied,
-      cornersDetected: corners.allFound ? 4 : 0,
-      bubbleCount: numQuestions * 5,
+      bubbleCount,
+      perspectiveApplied: !!corners,
       stages: {
-        original: stage1Canvas,
+        original: original.canvas,
         gray: grayToCanvas(blurred, w, h),
-        threshold: grayToCanvas(canonBin, CW, CH),
-        warped: warpedCanvas,
-        result: roiCanvas,
+        threshold: grayToCanvas(bin, CW, CH),
+        warped: warped.canvas,
+        result: resultCanvas,
       },
     };
   }
 
-  return {
-    OPTIONS,
-    CANON_W,
-    CANON_H,
-    CANON_FIDUCIALS,
-    getLayoutGeometry,
-    scanImage,
-  };
+  return { OPTIONS, CANON_W, CANON_H, CANON_FIDUCIALS, getLayoutGeometry, scanImage };
 })();
-
-window.OMREngine = OMREngine;

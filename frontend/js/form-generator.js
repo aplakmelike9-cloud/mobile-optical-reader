@@ -1,249 +1,145 @@
 /**
- * Yazdırılabilir Standart Optik Form Üretici ve Gerçekçi Kamera/Gölge Simülatörü
- * OMREngine.CANON_FIDUCIALS ve OMREngine.getLayoutGeometry() ile %100 koordinat uyumludur.
+ * Yazdırılabilir optik form üretici ve deneme formu (eğik/gölgeli) simülatörü.
+ * Koordinatlar OMREngine'den gelir; çizilen form ile okunan yer her zaman aynıdır.
  */
 const FormGenerator = (() => {
-  const W = OMREngine.CANON_W; // 760
-  const H = OMREngine.CANON_H; // 960
+  const { CANON_W: W, CANON_H: H, OPTIONS } = OMREngine;
+  const FONT = 'Segoe UI, Arial, sans-serif';
+
+  // Sütun sayısına göre ölçüler. head/label: başlık ve soru numarasının ilk şıkka uzaklığı, pad: satır zemininin payı
+  const STYLES = {
+    1: { label: 44, pad: [110, 35], font: 'bold 13px' },
+    2: { head: 48, label: 26, pad: [38, 16], font: 'bold 13px' },
+    4: { head: 30, label: 16, pad: [38, 16], font: 'bold 10.5px' },
+    5: { head: 20, label: 11, pad: [33, 10], font: 'bold 9px' },
+  };
 
   /**
-   * 5–200 soruluk standart optik cevap formu çizer.
-   * @param {Object} opts
-   * @param {number} opts.numQuestions
-   * @param {number} opts.optionCount - 4 (A–D) ya da 5 (A–E); şıkların yeri değişmez, okuma aynı kalır
-   * @param {number} opts.pixelScale - Baskı ve indirme için çözünürlük katı
-   * @param {string} opts.institution
-   * @param {string} opts.courseCode
-   * @param {string} opts.examName
-   * @param {string} opts.booklet
-   * @param {string} opts.studentName
-   * @param {string} opts.studentNo
-   * @param {Array<string|Array<string>>|null} opts.filledAnswers - Doldurulacak şıklar (örn. ['A','C',['B','D'],'-'])
-   * @param {boolean} opts.addPerspective - Gerçek kamera eğikliği ve döndürme ekle
-   * @param {boolean} opts.addShadow - Eşit olmayan ortam gölgesi/ışık gradyanı ekle
+   * 5–200 soruluk optik cevap formu çizer.
+   * optionCount: 4 (A–D) ya da 5 (A–E); şıkların yeri değişmez, okuma aynı kalır
+   * pixelScale: baskı ve indirme için çözünürlük katı
+   * filledAnswers: doldurulacak şıklar, örn. ['A', 'C', ['B', 'D'], '-']
+   * addPerspective / addShadow: telefonla çekilmiş gibi eğiklik ve gölge ekler
    */
-  function renderOpticalForm(opts = {}) {
-    const numQuestions = opts.numQuestions || 10;
-    const institution = opts.institution || 'TOKAT GAZİOSMANPAŞA ÜNİVERSİTESİ - NİKSAR MYO';
-    const courseCode = opts.courseCode || 'BMG101';
-    const examName = opts.examName || 'Ara Sınav (Vize)';
-    const booklet = opts.booklet || 'A';
-    const studentName = opts.studentName || '';
-    const studentNo = opts.studentNo || '';
-    const filledAnswers = opts.filledAnswers || null;
-
+  function renderOpticalForm({
+    numQuestions = 10, optionCount = 5, pixelScale = 1, institution, courseCode, examName, booklet = 'A',
+    studentName, studentNo, filledAnswers, addPerspective, addShadow,
+  }) {
     const layout = OMREngine.getLayoutGeometry(numQuestions);
-    const S = Math.max(layout.scale || 1, opts.pixelScale || 1);
-    const optionCount = opts.optionCount === 4 ? 4 : 5;
+    const style = STYLES[layout.columns];
+    const small = layout.columns === 5;
+    const S = Math.max(layout.scale, pixelScale);
     const canvas = document.createElement('canvas');
     canvas.width = W * S;
     canvas.height = H * S;
     const ctx = canvas.getContext('2d');
     ctx.scale(S, S);
 
-    // 1. Beyaz kağıt zemini ve ince dış çerçeve
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, W, H);
-    ctx.strokeStyle = '#cbd5e1';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(12, 12, W - 24, H - 24);
+    const rect = (color, ...box) => { ctx.fillStyle = color; ctx.fillRect(...box); };
+    const frame = (color, lineWidth, ...box) => { ctx.strokeStyle = color; ctx.lineWidth = lineWidth; ctx.strokeRect(...box); };
+    const text = (value, x, y, font, color, align, maxWidth) => {
+      ctx.font = `${font} ${FONT}`;
+      ctx.fillStyle = color;
+      ctx.textAlign = align;
+      ctx.fillText(value, x, y, maxWidth);
+    };
 
-    // 2. 4 Köşe Siyah Referans Karesi (Fiducial Markers)
-    const fidSize = 36;
-    ctx.fillStyle = '#0f172a';
-    Object.values(OMREngine.CANON_FIDUCIALS).forEach((pt) => {
-      ctx.fillRect(Math.round(pt.x - fidSize / 2), Math.round(pt.y - fidSize / 2), fidSize, fidSize);
-    });
+    // Kağıt ve 4 köşe referans karesi
+    rect('#ffffff', 0, 0, W, H);
+    frame('#cbd5e1', 2, 12, 12, W - 24, H - 24);
+    Object.values(OMREngine.CANON_FIDUCIALS).forEach(({ x, y }) => rect('#0f172a', Math.round(x - 18), Math.round(y - 18), 36, 36));
 
-    // 3. Kurum ve Sınav Başlığı
-    ctx.strokeStyle = '#0f172a';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(82, 26, W - 164, 72);
-    ctx.fillStyle = '#0f172a';
-    ctx.font = 'bold 18px Segoe UI, Arial, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText(institution, W / 2, 56, W - 184);
-    ctx.fillStyle = '#334155';
-    ctx.font = '600 13px Segoe UI, Arial, sans-serif';
-    ctx.fillText(
-      `OPTİK CEVAP FORMU (${numQuestions} SORU)  |  ${studentName ? studentName + ' (' + studentNo + ')' : 'Ad Soyad / Okul No: ______________________'}`,
-      W / 2,
-      82,
-      W - 184
-    );
+    // Kurum, öğrenci ve sınav bilgileri
+    const student = studentName ? `${studentName} (${studentNo})` : 'Ad Soyad / Okul No: ______________________';
+    frame('#0f172a', 2, 82, 26, W - 164, 72);
+    text(institution || 'TOKAT GAZİOSMANPAŞA ÜNİVERSİTESİ - NİKSAR MYO', W / 2, 56, 'bold 18px', '#0f172a', 'center', W - 184);
+    text(`OPTİK CEVAP FORMU (${numQuestions} SORU)  |  ${student}`, W / 2, 82, '600 13px', '#334155', 'center', W - 184);
+    frame('#64748b', 1.4, 82, 110, W - 164, 52);
+    text(`Ders: ${courseCode}`, 98, 134, 'bold 14px', '#0f172a', 'left', 225);
+    text(`Sınav: ${examName}`, 338, 134, 'bold 14px', '#0f172a', 'left', 205);
+    text(`Kitapçık: [${booklet}]`, 555, 134, 'bold 14px', '#0f172a', 'left');
+    text('Baloncukları koyu kalemle taşmadan doldurunuz. Çift işaretleme geçersiz sayılır.', 98, 154, '12px', '#475569', 'left');
 
-    // 4. Ders / Sınav / Kitapçık Bilgi Kutusu
-    ctx.strokeStyle = '#64748b';
-    ctx.lineWidth = 1.4;
-    ctx.strokeRect(82, 110, W - 164, 52);
-    ctx.fillStyle = '#0f172a';
-    ctx.font = 'bold 14px Segoe UI, Arial, sans-serif';
-    ctx.textAlign = 'left';
-    ctx.fillText(`Ders: ${courseCode}`, 98, 134, 225);
-    ctx.fillText(`Sınav: ${examName}`, 338, 134, 205);
-    ctx.fillText(`Kitapçık: [${booklet}]`, 555, 134);
-    ctx.fillStyle = '#475569';
-    ctx.font = '12px Segoe UI, Arial, sans-serif';
-    ctx.fillText('Baloncukları koyu kalemle taşmadan doldurunuz. Çift işaretleme geçersiz sayılır.', 98, 154);
-
-    // 5. Baloncuk Tablosu
-    // Sütun Başlık Bandı
-    ctx.fillStyle = '#0f172a';
-    if (layout.columns === 5) ctx.fillRect(46, 178, 666, 30);
-    else ctx.fillRect(66, 178, W - 132, 30);
-    ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 13px Segoe UI, Arial, sans-serif';
-    ctx.textAlign = 'center';
-
-    if (layout.columns === 1) {
-      const firstRow = layout.bubbles[0];
-      ctx.fillText('SORU', 120, 198);
-      firstRow.options.slice(0, optionCount).forEach((o) => ctx.fillText(o.opt, o.cx, 198));
-    } else {
-      for (let c = 0; c < layout.columns; c++) {
-        const sampleRow = layout.bubbles[c * layout.rowsPerCol];
-        if (!sampleRow) continue;
-        const leftX = sampleRow.options[0].cx - (layout.columns === 5 ? 20 : layout.columns === 4 ? 30 : 48);
-        ctx.fillText('#', leftX, 198);
-        sampleRow.options.slice(0, optionCount).forEach((o) => ctx.fillText(o.opt, o.cx, 198));
-      }
+    // Sütun başlıkları
+    rect('#0f172a', small ? 46 : 66, 178, small ? 666 : W - 132, 30);
+    for (let first = 0; first < numQuestions; first += layout.rowsPerCol) {
+      const { options } = layout.bubbles[first];
+      const [title, x] = layout.columns === 1 ? ['SORU', 120] : ['#', options[0].cx - style.head];
+      text(title, x, 198, 'bold 13px', '#ffffff', 'center');
+      options.slice(0, optionCount).forEach((o) => text(o.opt, o.cx, 198, 'bold 13px', '#ffffff', 'center'));
     }
 
-    // Her Soru Satırını Çiz
-    layout.bubbles.forEach((row, idx) => {
-      const firstOptX = row.options[0].cx;
-      const lastOptX = row.options[4].cx;
-      const bandH = row.radius * 2.2;
+    // Soru satırları
+    layout.bubbles.forEach(({ cy, radius, options }, i) => {
+      const [firstX, lastX] = [options[0].cx, options[4].cx];
+      const [padL, padR] = style.pad;
+      if (i % 2) rect('#f8fafc', firstX - padL, cy - radius * 1.1, lastX - firstX + padL + padR, radius * 2.2);
+      const label = layout.columns === 1 ? `Soru ${String(i + 1).padStart(2, '0')}` : `${i + 1}.`;
+      text(label, firstX - style.label, cy + (small ? 3 : 4), style.font, '#0f172a', 'right');
 
-      // Zebra arka plan
-      if (idx % 2 === 1) {
-        ctx.fillStyle = '#f8fafc';
-        const padL = layout.columns === 1 ? 110 : layout.columns === 5 ? 33 : 38;
-        const padR = layout.columns === 1 ? 35 : layout.columns === 5 ? 10 : 16;
-        ctx.fillRect(firstOptX - padL, row.cy - bandH / 2, lastOptX - firstOptX + padL + padR, bandH);
-      }
-
-      // Soru numarası
-      ctx.fillStyle = '#0f172a';
-      ctx.textAlign = 'right';
-      ctx.font = layout.columns === 5 ? 'bold 9px Segoe UI, Arial' : layout.columns === 4 ? 'bold 10.5px Segoe UI, Arial' : 'bold 13px Segoe UI, Arial';
-      const labelText = layout.columns === 1 ? `Soru ${String(idx + 1).padStart(2, '0')}` : `${idx + 1}.`;
-      const labelX = firstOptX - (layout.columns === 1 ? 44 : layout.columns === 2 ? 26 : layout.columns === 5 ? 11 : 16);
-      ctx.fillText(labelText, labelX, row.cy + (layout.columns === 5 ? 3 : 4));
-
-      const ansSpec = filledAnswers ? filledAnswers[idx] : null;
-      const filledSet = new Set(
-        Array.isArray(ansSpec) ? ansSpec : ansSpec && ansSpec !== '-' ? [ansSpec] : []
-      );
-
-      // Şık baloncukları
-      row.options.slice(0, optionCount).forEach((b) => {
-        const isFilled = filledSet.has(b.opt);
+      options.slice(0, optionCount).forEach(({ opt, cx, r }) => {
+        const filled = [filledAnswers?.[i]].flat().includes(opt);
         ctx.beginPath();
-        ctx.arc(b.cx, b.cy, b.r, 0, Math.PI * 2);
-        if (isFilled) {
-          ctx.fillStyle = '#0f172a';
-          ctx.fill();
-          ctx.strokeStyle = '#0f172a';
-          ctx.lineWidth = 1.8;
-          ctx.stroke();
-          ctx.fillStyle = '#ffffff';
-        } else {
-          ctx.fillStyle = '#ffffff';
-          ctx.fill();
-          ctx.strokeStyle = '#475569';
-          ctx.lineWidth = layout.columns === 5 ? 0.9 : 1.6;
-          ctx.stroke();
-          // Küçük baloncukta koyu harf, dolu işaret sanılmasın diye açık renk basılır
-          ctx.fillStyle = b.r < 10 ? '#94a3b8' : '#334155';
-        }
-        ctx.textAlign = 'center';
-        const small = layout.columns === 5;
-        ctx.font = small ? '600 7px Segoe UI, Arial' : `bold ${Math.max(9, Math.round(b.r * 0.72))}px Segoe UI, Arial`;
-        // Küçük baloncukta harf, dolu alanı bölmesin diye yalnızca boşken yazılır
-        if (!small || !isFilled) ctx.fillText(b.opt, b.cx, b.cy + (small ? 2.5 : Math.round(b.r * 0.28)));
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.fillStyle = filled ? '#0f172a' : '#ffffff';
+        ctx.fill();
+        ctx.strokeStyle = filled ? '#0f172a' : '#475569';
+        ctx.lineWidth = filled ? 1.8 : small ? 0.9 : 1.6;
+        ctx.stroke();
+        // Küçük baloncukta harf açık renktir ve dolu alanı bölmesin diye yalnızca boşken yazılır
+        const color = filled ? '#ffffff' : r < 10 ? '#94a3b8' : '#334155';
+        if (!small) text(opt, cx, cy + Math.round(r * 0.28), `bold ${Math.max(9, Math.round(r * 0.72))}px`, color, 'center');
+        else if (!filled) text(opt, cx, cy + 2.5, '600 7px', color, 'center');
       });
     });
 
-    if (!opts.addPerspective && !opts.addShadow) {
-      return canvas;
-    }
+    return addPerspective || addShadow ? simulatePhoto(canvas, S, addPerspective, addShadow) : canvas;
+  }
 
-    // Opsiyonel Gerçekçi Kamera Eğikliği + Masa Arka Planı + Ortam Gölgesi
+  // Formu koyu masa üzerinde, isteğe bağlı eğik ve gölgeli gösterir
+  function simulatePhoto(form, S, skewed, shaded) {
     const out = document.createElement('canvas');
-    out.width = (W + 100) * S;
-    out.height = (H + 100) * S;
-    const octx = out.getContext('2d');
+    out.width = form.width + 100 * S;
+    out.height = form.height + 100 * S;
+    const ctx = out.getContext('2d');
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(0, 0, out.width, out.height);
 
-    // Ahşap/koyu masa arka planı
-    octx.fillStyle = '#334155';
-    octx.fillRect(0, 0, out.width, out.height);
-
-    octx.save();
-    octx.translate(out.width / 2, out.height / 2);
-    if (opts.addPerspective) {
-      // Hafif döndürme + perspektif eğme (shear) — 4 köşe Homography ile düzeltilecek!
-      octx.rotate(-0.048);
-      octx.transform(0.95, 0.025, -0.032, 0.94, 0, 0);
+    ctx.save();
+    ctx.translate(out.width / 2, out.height / 2);
+    if (skewed) {
+      ctx.rotate(-0.048);
+      ctx.transform(0.95, 0.025, -0.032, 0.94, 0, 0);
     }
-    octx.shadowColor = 'rgba(0,0,0,0.45)';
-    octx.shadowBlur = 24 * S;
-    octx.drawImage(canvas, (-W / 2) * S, (-H / 2) * S);
-    octx.restore();
+    ctx.shadowColor = 'rgba(0,0,0,0.45)';
+    ctx.shadowBlur = 24 * S;
+    ctx.drawImage(form, -form.width / 2, -form.height / 2);
+    ctx.restore();
 
-    if (opts.addShadow) {
-      // Gölge ve ışık dengesizliği (Adaptive Thresholding testi!)
-      const grad = octx.createLinearGradient(0, 0, out.width, out.height);
-      grad.addColorStop(0, 'rgba(15, 23, 42, 0.28)');
-      grad.addColorStop(0.55, 'rgba(15, 23, 42, 0.03)');
-      grad.addColorStop(1, 'rgba(15, 23, 42, 0.22)');
-      octx.fillStyle = grad;
-      octx.fillRect(0, 0, out.width, out.height);
+    if (shaded) {
+      const shade = ctx.createLinearGradient(0, 0, out.width, out.height);
+      [[0, 0.28], [0.55, 0.03], [1, 0.22]].forEach(([pos, alpha]) => shade.addColorStop(pos, `rgba(15, 23, 42, ${alpha})`));
+      ctx.fillStyle = shade;
+      ctx.fillRect(0, 0, out.width, out.height);
     }
-
     return out;
   }
 
-  /**
-   * Bir cevap anahtarından rastgele gerçekçi öğrenci cevap seti üretir
-   * (doğru, yanlış, boş ve isteğe bağlı çift işaretleme içerir).
-   */
+  /** Cevap anahtarından rastgele öğrenci cevapları üretir (doğru, yanlış, boş ve istenirse çift işaret). */
   function generateSimulatedAnswers(answerKey, { accuracy = 0.78, blankRate = 0.08, doubleMarkCount = 1, optionCount = 5 } = {}) {
-    const opts = OMREngine.OPTIONS.slice(0, optionCount);
-    const visualAnswers = [];
-    const expectedLabels = [];
-    const doubleIndices = new Set();
+    const randomIndex = (n) => Math.floor(Math.random() * n);
+    const doubles = new Set();
+    while (doubles.size < Math.min(doubleMarkCount, Math.floor(answerKey.length / 4))) doubles.add(randomIndex(answerKey.length));
 
-    while (doubleIndices.size < Math.min(doubleMarkCount, Math.floor(answerKey.length / 4))) {
-      doubleIndices.add(Math.floor(Math.random() * answerKey.length));
-    }
-
-    for (let i = 0; i < answerKey.length; i++) {
-      const correct = answerKey[i];
-      if (doubleIndices.has(i)) {
-        const other = opts.find((o) => o !== correct);
-        visualAnswers.push([correct, other]);
-        expectedLabels.push('CIFT');
-      } else {
-        const r = Math.random();
-        if (r < accuracy) {
-          visualAnswers.push(correct);
-          expectedLabels.push(correct);
-        } else if (r < accuracy + blankRate) {
-          visualAnswers.push('-');
-          expectedLabels.push('-');
-        } else {
-          const wrongs = opts.filter((o) => o !== correct);
-          const pick = wrongs[Math.floor(Math.random() * wrongs.length)];
-          visualAnswers.push(pick);
-          expectedLabels.push(pick);
-        }
-      }
-    }
-    return { visualAnswers, expectedLabels };
+    const visualAnswers = answerKey.map((correct, i) => {
+      const wrongs = OPTIONS.slice(0, optionCount).filter((o) => o !== correct);
+      if (doubles.has(i)) return [correct, wrongs[0]];
+      const r = Math.random();
+      if (r < accuracy) return correct;
+      return r < accuracy + blankRate ? '-' : wrongs[randomIndex(wrongs.length)];
+    });
+    return { visualAnswers, expectedLabels: visualAnswers.map((a) => (Array.isArray(a) ? 'CIFT' : a)) };
   }
 
   return { renderOpticalForm, generateSimulatedAnswers };
 })();
-
-window.FormGenerator = FormGenerator;
